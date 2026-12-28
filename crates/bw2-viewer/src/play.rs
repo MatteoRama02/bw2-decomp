@@ -131,6 +131,9 @@ impl Show {
         world.water = scene.terrain.water;
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
+        for p in &scene.people {
+            world.settle(p.kind, p.child, p.at, p.town);
+        }
         world.unpack(baggage);
         let mut game = Game::new(program, world);
         // Alcune scene contano su oggetti preparati da altri script: si avviano nell'ordine dato.

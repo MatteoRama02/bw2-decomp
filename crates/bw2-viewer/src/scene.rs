@@ -4,7 +4,7 @@ use bw2_formats::{
     balance,
     effect::Effects,
     font::Font,
-    map::{Map, Object, ABODE},
+    map::{Map, Object, Person, ABODE},
     model::{self, Model, Vertex},
     terrain::Terrain,
     walls,
@@ -81,9 +81,11 @@ pub struct Scene {
     pub effect_files: Option<(Archive<File>, Files)>,
     /// Disegni della Barra strumenti, per nome.
     pub interface: HashMap<String, Vec<u8>>,
+    /// Abitanti scritti nella mappa.
+    pub people: Vec<Person>,
     /// Tutto ciò che si compra con i Tributi, e i materiali degli edifici.
     pub artefacts: Vec<Artefact>,
-    pub costs: HashMap<u32, [f32; 2]>,
+    pub costs: HashMap<u32, [f32; 3]>,
     pub ground: Rc<Terrain>,
 }
 
@@ -179,6 +181,7 @@ impl Scene {
             player_town: None,
             effect_files: None,
             interface: HashMap::new(),
+            people: Vec::new(),
             artefacts: Vec::new(),
             costs: HashMap::new(),
             ground: terrain.clone(),
@@ -209,6 +212,7 @@ impl Scene {
                         };
                         map.build_walls(&paths);
                         scene.camera = map.camera;
+                        scene.people = std::mem::take(&mut map.people);
                         scene.add_objects(&map, &terrain, archive, &index)?;
                     }
                     Err(e) => eprintln!("oggetti non caricati: {e}"),

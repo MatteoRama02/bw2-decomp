@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 86,2%, funzioni riscritte 17,9%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 86,3%, funzioni riscritte 18,4%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 198 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 204 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano gli eserciti |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -246,9 +246,11 @@ Sull'isola 3 (`Land3.ter`, `Land3.chl`) si segue il tutorial della città:
 9. lascia tre adulti presso un cantiere: diventano costruttori. Tenendo premuto su un cantiere costruisce la mano, con il legno del Magazzino;
 10. lascia tre adulti accanto a una persona dell'altro sesso: diventano procreatori, e la città cresce fino a 75 abitanti;
 11. clicca la pergamena vicino al Centro città per il tutorial della Barra strumenti: aprila con il martello in basso a sinistra, premi F4 e compra il Tempio;
-12. dal menu Costruzione prendi il Tempio e clicca dove posarlo, poi porta al Magazzino le rocce minerarie della miniera (servono 3.000 unità di legno e 1.500 di minerale).
+12. dal menu Costruzione prendi il Tempio e clicca dove posarlo, poi porta al Magazzino le rocce minerarie della miniera (servono 3.000 unità di legno e 1.500 di minerale);
+13. finito il Tempio, gli abitanti di un villaggio vicino si mettono in viaggio: quando si fermano al confine, prendi la loro bandiera e lasciala vicino al Centro città per accoglierli;
+14. clicca la nuova pergamena vicino al Centro città per il tutorial sui soldati, che per ora si ferma prima dell'esercito.
 
-I Discepoli lavorano da soli e portano il raccolto al Magazzino. Il costo delle case viene dalle tabelle del gioco (`Data/Balance`); le altre quantità, i tempi, le distanze e il raggio dell'influenza sono scelti a occhio. I campi e gli alberi non si esauriscono, gli abitanti non mangiano e i bambini non crescono. Un cantiere cresce dal basso invece di usare le maschere originali. Finito il Tempio, un'altra tribù dovrebbe emigrare da noi: la migrazione non c'è ancora, e il consigliere la dà per morta.
+I Discepoli lavorano da soli e portano il raccolto al Magazzino. Il costo delle case viene dalle tabelle del gioco (`Data/Balance`); le altre quantità, i tempi, le distanze e il raggio dell'influenza sono scelti a occhio. I campi e gli alberi non si esauriscono, gli abitanti non mangiano e i bambini non crescono. Un cantiere cresce dal basso invece di usare le maschere originali. Quanto è maestosa una città si calcola dai valori degli edifici nelle tabelle, ma la formula è un'ipotesi: decide quando gli altri villaggi vogliono trasferirsi da noi.
 
 La Barra strumenti usa disegni, testi e prezzi originali; la disposizione è ricostruita. I tasti da F1 a F6 aprono i menu Costruzione, Statistiche, Creatura, Tributi, Miracoli e Obiettivi. Creatura e Miracoli sono vuoti, i sottomenu mancano. Si comprano e si costruiscono case ed edifici, ma per ora quelli diversi da case e Magazzino non hanno effetto sulla città. Tutto il resto (mura, porte, campi, miracoli, eserciti, decorazioni) si vede ma non è in vendita.
 

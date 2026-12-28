@@ -174,7 +174,7 @@ impl World {
             return COST[0];
         };
         let house = COST.get(kind as usize).copied();
-        let known = self.costs.get(&kind).copied();
+        let known = self.costs.get(&kind).map(|c| [c[0], c[1]]);
         known.or(house).unwrap_or([1000.0, 0.0])
     }
 

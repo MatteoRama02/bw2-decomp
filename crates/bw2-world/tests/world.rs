@@ -1607,7 +1607,7 @@ fn a_couple_has_children() {
 /// La città di `capital` con il Tempio in vendita e i suoi costi.
 fn temple(tribute: f32) -> (World, Value, Value) {
     let (mut w, town, pit) = capital(500.0);
-    w.costs.insert(10, [300.0, 150.0]);
+    w.costs.insert(10, [300.0, 150.0, 5.0]);
     let known = |i| Artefact {
         price: 40000.0,
         state: if i == 10 { FOR_SALE } else { 3 },
@@ -1703,4 +1703,95 @@ fn a_temple_needs_wood_and_ore_rocks() {
     assert_eq!(built(&mut w), 1.0);
     let left = [1, 2].map(|r| stored(&mut w, r, pit));
     assert!((left[0] - 200.0).abs() < 1.0 && (left[1] - 50.0).abs() < 1.0);
+}
+
+/// La città di `capital` e quella numero 7, lontana e con tre abitanti.
+fn neighbours() -> (World, Value, Value) {
+    let (mut w, mine, _) = capital(0.0);
+    w.fixtures.push(Fixture {
+        kind: 9,
+        building: None,
+        position: [0.0, 0.0, 300.0],
+        town: Some(7),
+        ..w.fixtures[0].clone()
+    });
+    for x in [-2.0, 0.0, 2.0] {
+        w.settle(29, false, [x, 300.0], Some(7));
+    }
+    let other = named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(7.0)]).pop();
+    (w, mine, other)
+}
+
+fn status(w: &mut World, town: Value) -> u32 {
+    named(w, "GET_TOWN_STATUS", &[town]).pop().bits
+}
+
+fn citizens(w: &mut World, town: Value) -> f32 {
+    let ask = [Value::int(22), town];
+    named(w, "GET_PROPERTY", &ask).pop().as_f32()
+}
+
+#[test]
+fn migrants_wait_at_the_border_until_their_flag_is_brought_in() {
+    let (mut w, mine, other) = neighbours();
+    let before = citizens(&mut w, mine);
+    assert_eq!((status(&mut w, other), citizens(&mut w, other)), (0, 3.0));
+    named(&mut w, "START_MIGRATION", &[other, mine]);
+    let flag = named(&mut w, "MIGRATION_IN_PROGRESS", &[other, mine]).pop();
+    assert!(is(&mut w, "THING_VALID", &[flag]));
+    seconds(&mut w, 10.0);
+    assert_eq!(status(&mut w, other), 0, "in viaggio");
+    seconds(&mut w, 300.0);
+    assert_eq!(status(&mut w, other), 2);
+    let at = w.things()[&flag.bits].position;
+    assert!(at[2] > 20.0 && at[2] < 290.0, "ferma a {at:?}");
+    // Fuori dall'influenza la gente la segue soltanto.
+    let drop = |w: &mut World, z: f32| {
+        w.hand.held = Some(flag.bits);
+        w.hand.position = [0.0, 0.0, z];
+        w.carry(flag.bits, [0.0, 0.0, z], None);
+        w.let_go(false);
+        w.free(flag.bits);
+    };
+    drop(&mut w, 200.0);
+    seconds(&mut w, 200.0);
+    assert_eq!(citizens(&mut w, mine), before);
+    drop(&mut w, 5.0);
+    assert_eq!(status(&mut w, other), 3);
+    assert!(!is(&mut w, "THING_VALID", &[flag]));
+    assert_eq!(citizens(&mut w, other), 0.0);
+    assert_eq!(citizens(&mut w, mine), before + 3.0);
+}
+
+#[test]
+fn a_grand_town_attracts_people_only_when_allowed() {
+    let (mut w, mine, other) = neighbours();
+    w.costs.insert(12, [1000.0, 0.0, 3.0]);
+    let impresses = named(&mut w, "GET_TOWN_IMPRESSIVENESS", &[mine]).pop();
+    assert!(impresses.as_f32() >= 600.0);
+    let near = [other, mine, Value::float(-10.0)];
+    named(&mut w, "SET_THRESHOLD", &near);
+    let leaves = |w: &mut World| {
+        seconds(w, 11.0);
+        named(w, "MIGRATION_IN_PROGRESS", &[other, mine]).pop().bits != 0
+    };
+    assert!(!leaves(&mut w), "non può");
+    named(
+        &mut w,
+        "SET_TOWN_CAN_MIGRATE_TO_ANY",
+        &[Value::int(1), other],
+    );
+    let scripts = |w: &mut World, only: i32| {
+        let set = [Value::int(only), Value::float(0.0)];
+        named(w, "SET_PLAYER_SCRIPT_CONTROL_MIGRATION", &set);
+    };
+    scripts(&mut w, 1);
+    assert!(!leaves(&mut w), "decidono gli script");
+    scripts(&mut w, 0);
+    assert!(leaves(&mut w));
+    let flag = named(&mut w, "MIGRATION_IN_PROGRESS", &[other, mine]).pop();
+    named(&mut w, "DECLINE_MIGRATION", &[Value::int(0), flag]);
+    assert!(is(&mut w, "THING_VALID", &[flag]));
+    named(&mut w, "DECLINE_MIGRATION", &[Value::int(1), flag]);
+    assert!(!is(&mut w, "THING_VALID", &[flag]));
 }

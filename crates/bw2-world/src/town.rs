@@ -310,6 +310,10 @@ impl World {
         let load = match t.kind {
             thing::TREE => (WOOD, TREE_WOOD * t.scale()),
             thing::ORE_ROCK => (ORE, ROCK_ORE * t.scale()),
+            thing::FLAG => {
+                self.plant_flag(id, at);
+                return;
+            }
             _ if t.is_grain() => (FOOD, t.stored(FOOD)),
             thing::VILLAGER if !t.is_dead() => {
                 let kind = self.trade_at(at, id);

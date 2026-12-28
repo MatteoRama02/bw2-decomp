@@ -11,7 +11,7 @@ use bw2_formats::{
     anim::{multiply, Library, Matrix, IDENTITY},
     archive::Archive,
     creature,
-    model::{Mesh, Model, Weights},
+    model::{Material, Mesh, Model, Part, Vertex, Weights},
 };
 use bw2_world::ClipInfo;
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
@@ -45,6 +45,40 @@ pub struct Figure {
     pub holder: Option<u32>,
     /// Animazione che sta finendo: nome, istante e quanto conta ancora, da 0 a 1.
     pub fading: Option<(String, f32, f32)>,
+}
+
+/// Appende un telo ai tre punti che un'asta ha apposta, visibile da tutt'e due i lati.
+fn hang(model: &mut Model, cloth: &str) {
+    let point = |name: &str| {
+        let mut points = model.points.iter();
+        points.find(|p| p.name == name).map(|p| p.position)
+    };
+    let corners = ["left", "right", "bottom"].map(|c| point(&format!("bws_ep_flag{c}")));
+    let ([Some(left), Some(right), Some(bottom)], Some(mesh)) = (corners, model.meshes.first_mut())
+    else {
+        return;
+    };
+    let (vertex, index) = (model.vertices.len() as u16, model.indices.len() as u32);
+    for (i, [x, y, z]) in [left, right, right, left].into_iter().enumerate() {
+        let low = i >= 2;
+        // Così il simbolo è dritto per chi sta davanti alla bandiera.
+        let across = if i == 0 || i == 3 { 0.0 } else { 1.0 };
+        model.vertices.push(Vertex {
+            position: [x, if low { bottom[1] } else { y }, z],
+            normal: [0.0, 0.0, -1.0],
+            uv: [across, f32::from(u8::from(low))],
+        });
+    }
+    let faces = [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0];
+    model.indices.extend(faces.map(|i| vertex + i));
+    mesh.parts.push(Part {
+        material: model.materials.len(),
+        indices: index..index + faces.len() as u32,
+    });
+    model.materials.push(Material {
+        diffuse: format!("{cloth}.dds"),
+        kind: "alpha".to_owned(),
+    });
 }
 
 /// Osso `Weapon` nello scheletro delle persone, che ha 45 ossa.
@@ -347,7 +381,9 @@ impl Actors {
         name: &str,
     ) -> Result<Skin> {
         let Studio { archive, index, .. } = &mut self.studio;
-        let model = match index.get(&format!("{name}.csk")) {
+        // `asta+telo`: una bandiera, con l'immagine da appenderci.
+        let (name, cloth) = name.split_once('+').unwrap_or((name, ""));
+        let mut model = match index.get(&format!("{name}.csk")) {
             Some(e) => {
                 let mut model = creature::model(&archive.read(e)?)?;
                 // Il file indica il nome comune alle immagini di colore, rilievo e lucentezza.
@@ -363,6 +399,9 @@ impl Actors {
                 Model::parse(&archive.read(entry.ok_or("modello assente")?)?)?
             }
         };
+        if !cloth.is_empty() {
+            hang(&mut model, cloth);
+        }
         // Un oggetto rigido è un modello con un osso solo.
         let rigid = model.skin.is_empty();
         let single = Weights {

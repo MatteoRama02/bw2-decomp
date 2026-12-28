@@ -33,6 +33,10 @@ pub(crate) const TREE: u32 = 22;
 pub(crate) const ROCK: u32 = 33;
 pub(crate) const ORE_ROCK: u32 = 34;
 pub(crate) const FIELD: u32 = 35;
+/// Bandiera di chi emigra.
+pub(crate) const FLAG: u32 = 65;
+/// Proprietà di una città: quanti abitanti ha.
+pub(crate) const POPULATION: u32 = 22;
 /// Secondi che un albero tagliato impiega a cadere.
 const FALL: f32 = 1.6;
 /// Tipo assegnato qui agli effetti: quello del gioco non è noto.
@@ -41,7 +45,7 @@ const SCROLL: u32 = u32::MAX - 1;
 /// Gli script misurano la velocità in unità per turno, e i turni sono dieci al secondo.
 const TURNS: f32 = 10.0;
 /// Passo di chi cammina, in unità al secondo: quello dell'animazione maschile normale.
-const WALK_SPEED: f32 = 1.4;
+pub(crate) const WALK_SPEED: f32 = 1.4;
 /// Gli script danno agli oggetti una quota imprecisa, a volte metri sotto il terreno.
 /// Chi è sepolto sale in superficie; chi è sospeso scende solo se manca meno di così,
 /// altrimenti sta su qualcos'altro.
@@ -279,7 +283,7 @@ impl Thing {
         match self.kind {
             VILLAGER | CHILD => Some(Pick::Person),
             ANIMAL => Some(Pick::Animal),
-            MOBILE | ROCK | ORE_ROCK => Some(Pick::Object),
+            MOBILE | ROCK | ORE_ROCK | FLAG => Some(Pick::Object),
             // Un albero abbattuto resta dov'è.
             TREE if self.fall.is_none() => Some(Pick::Tree),
             _ => None,
@@ -288,6 +292,11 @@ impl Thing {
 
     pub fn is_dead(&self) -> bool {
         self.is_person() && self.property(HEALTH).as_f32() <= 0.0
+    }
+
+    /// Vero per la bandiera di chi emigra.
+    pub fn is_flag(&self) -> bool {
+        self.kind == FLAG
     }
 
     pub fn is_person(&self) -> bool {

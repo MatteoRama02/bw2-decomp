@@ -41,6 +41,16 @@ pub struct Site {
     pub objects: Vec<Object>,
 }
 
+/// Un abitante che c'è fin dall'inizio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Person {
+    /// Popolo e mestiere, come li numerano gli script.
+    pub kind: u32,
+    pub child: bool,
+    pub at: [f32; 2],
+    pub town: Option<u32>,
+}
+
 /// Numero di un edificio, dal nome che ha nelle mappe.
 fn building(name: &str) -> Option<u32> {
     let kind = name.split_once("_ABODE_")?.1;
@@ -57,6 +67,7 @@ pub struct Map {
     pub unresolved: BTreeMap<String, usize>,
     /// Edifici, alberi e campi come li vedono gli script, cantieri compresi.
     pub sites: Vec<Site>,
+    pub people: Vec<Person>,
     /// Numero della città di chi gioca.
     pub player_town: Option<u32>,
     towers: BTreeMap<u32, Tower>,
@@ -234,6 +245,28 @@ impl Map {
         }
     }
 
+    /// Gli abitanti seguono la città a cui appartengono.
+    fn add_person(&mut self, args: &[String]) {
+        const TRIBES: [&str; 5] = ["AZTEC", "JAPANESE", "EGYPTIAN", "GREEK", "NORSE"];
+        // Nella tabella `VillagerAge` si diventa adulti a 18 anni.
+        const ADULT: f32 = 18.0;
+        let person = (|| {
+            let place = object(args, 0, String::new(), 0.0, 1.0)?;
+            let (tribe, job) = args.get(2)?.split_once('_')?;
+            let tribe = TRIBES.iter().position(|t| *t == tribe)? as u32;
+            // Il primo mestiere è la casalinga; gli altri sono uomini, e qui sono tutti uguali.
+            let job = u32::from(job != "HOUSEWIFE");
+            let town = self.sites.iter().rfind(|s| s.kind == TOWN);
+            Some(Person {
+                kind: tribe * 7 + job,
+                child: number(args, 3).is_some_and(|age| age < ADULT),
+                at: [place.x, place.z],
+                town: town.and_then(|t| t.town),
+            })
+        })();
+        self.people.extend(person);
+    }
+
     pub fn parse(text: &str) -> Self {
         let mut map = Self::default();
         for (name, a) in text.lines().filter_map(command) {
@@ -272,6 +305,7 @@ impl Map {
                 }
                 "CREATE_FIELD" => map.add_field(&a),
                 "CREATE_TOWN" => map.add_town(&a),
+                "CREATE_VILLAGER_POS" => map.add_person(&a),
                 "CREATE_MOBILE_STATIC" => map.add_named(&a, 0, 1, number(&a, 4), number(&a, 6)),
                 "START_CAMERA_POS" => {
                     let v: Vec<f32> = (0..6).filter_map(|i| number(&a, i)).collect();

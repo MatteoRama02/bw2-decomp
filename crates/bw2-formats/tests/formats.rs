@@ -148,3 +148,21 @@ fn model_rejects_garbage() {
     b[176..180].copy_from_slice(&2u32.to_le_bytes());
     assert!(Model::parse(&b).is_err());
 }
+
+#[test]
+fn villagers_belong_to_the_town_above_them() {
+    let map = bw2_formats::map::Map::parse(
+        "CREATE_TOWN(0, \"1,2\", \"PLAYER_ONE\", \"GREEK\")\n\
+         CREATE_TOWN(3, \"5,6\", \"NEUTRAL\", \"NORSE\")\n\
+         CREATE_VILLAGER_POS(\"7.5,8\", \"7.5,8\", \"NORSE_HOUSEWIFE\", 22)\n\
+         CREATE_VILLAGER_POS(\"7,8\", \"7,8\", \"GREEK_FORESTER\", 9)\n\
+         CREATE_VILLAGER_POS(\"7,8\", \"7,8\", \"MARTIAN_FORESTER\", 9)\n",
+    );
+    let people: Vec<_> = map
+        .people
+        .iter()
+        .map(|p| (p.kind, p.child, p.town))
+        .collect();
+    assert_eq!(people, [(28, false, Some(3)), (22, true, Some(3))]);
+    assert_eq!(map.people[0].at, [7.5, 8.0]);
+}

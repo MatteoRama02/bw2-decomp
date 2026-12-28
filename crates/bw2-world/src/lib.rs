@@ -10,6 +10,7 @@ mod camera;
 mod creature;
 mod fixture;
 mod hand;
+mod migration;
 mod objectives;
 mod sound;
 mod steer;
@@ -86,9 +87,10 @@ pub struct World {
     pub hand: Hand,
     /// Città di chi gioca.
     pub player_town: Option<u32>,
-    /// Legno e minerale di ogni edificio, dalle tabelle del gioco.
-    pub costs: HashMap<u32, [f32; 2]>,
+    /// Legno, minerale e maestosità di ogni edificio, dalle tabelle del gioco.
+    pub costs: HashMap<u32, [f32; 3]>,
     pub toolbar: toolbar::Toolbar,
+    migrations: migration::Migrations,
     /// Unico edificio che gli script lasciano prendere dal Centro città.
     pub(crate) menu: Option<u32>,
     /// Lavori che gli script hanno vietato, per città.
@@ -160,6 +162,7 @@ impl World {
             player_town: None,
             costs: HashMap::new(),
             toolbar: Default::default(),
+            migrations: Default::default(),
             menu: None,
             jobs_off: Default::default(),
             steering: Steering::default(),
@@ -246,6 +249,7 @@ impl World {
         self.gather(dt);
         self.toil();
         self.construct(dt);
+        self.travel(dt);
         self.move_effects();
         self.detach();
         self.fade.advance(dt);
@@ -550,6 +554,9 @@ impl Host for World {
                     Some(t) if property == thing::IN_WATER => {
                         let free = !t.carried && !t.limbo;
                         Value::bool(free && t.position[1] < self.water)
+                    }
+                    Some(t) if property == thing::POPULATION && t.kind == thing::TOWN => {
+                        Value::float(self.population(thing).unwrap_or(0) as f32)
                     }
                     Some(t) => t.property(property),
                     None => Value::ZERO,
@@ -1234,6 +1241,60 @@ impl Host for World {
                 let current = number(s);
                 self.objectives.progress(s.pop().bits, current);
                 s.pop();
+            }
+            "GET_TOWN_IMPRESSIVENESS" => {
+                // La formula vera non è nota.
+                *self.missing.entry(id).or_default() += 1;
+                let town = self.number(s.pop().bits);
+                s.push(Value::float(town.map_or(0.0, |n| self.impressiveness(n))));
+            }
+            "SET_THRESHOLD" => {
+                let (gap, to, from) = (number(s), s.pop().bits, s.pop().bits);
+                if let (Some(from), Some(to)) = (self.number(from), self.number(to)) {
+                    self.migrations.thresholds.insert((from, to), gap);
+                }
+            }
+            "SET_TOWN_CAN_MIGRATE_TO_ANY" => {
+                let (town, free) = (self.number(s.pop().bits), s.pop().bits != 0);
+                if let Some(town) = town {
+                    if free {
+                        self.migrations.free.insert(town);
+                    } else {
+                        self.migrations.free.remove(&town);
+                    }
+                }
+            }
+            "SET_PLAYER_SCRIPT_CONTROL_MIGRATION" => {
+                // L'ultimo valore è il giocatore.
+                s.pop();
+                self.migrations.scripted = s.pop().bits != 0;
+            }
+            "START_MIGRATION" => {
+                let (to, from) = (self.number(s.pop().bits), self.number(s.pop().bits));
+                if let (Some(from), Some(to)) = (from, to) {
+                    self.emigrate(from, to);
+                }
+            }
+            "MIGRATION_IN_PROGRESS" => {
+                let (to, from) = (self.number(s.pop().bits), self.number(s.pop().bits));
+                let flag = from.zip(to).and_then(|(a, b)| self.migration(a, b));
+                s.push(Value {
+                    bits: flag.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "DECLINE_MIGRATION" => {
+                let flag = s.pop().bits;
+                if s.pop().bits != 0 {
+                    self.turn_away(flag);
+                }
+            }
+            "GET_TOWN_STATUS" => {
+                // Gli altri stati, come la conquista con le armi, non ci sono ancora.
+                *self.missing.entry(id).or_default() += 1;
+                let town = self.number(s.pop().bits);
+                let status = town.map_or(0, |n| self.town_status(n));
+                s.push(Value::int(status as i32));
             }
             "ENABLE_DISABLE_TOOLBAR" => self.toolbar.present = s.pop().bits != 0,
             "SET_CAN_USE_BUILDING_TOOL" => self.toolbar.builds = s.pop().bits != 0,

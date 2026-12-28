@@ -222,6 +222,8 @@ struct Move {
     to: [f32; 2],
     /// Cerca la persona più vicina al punto di partenza.
     seek: bool,
+    /// `^`: parte dalla bandiera di emigranti più vicina.
+    flag: bool,
     /// Lascia ciò che ha preso accanto a una persona dell'altro sesso.
     meet: bool,
     /// Lascia mentre la mano si muove ancora.
@@ -298,6 +300,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             from: [0.0; 2],
             to: [0.0; 2],
             seek: false,
+            flag: false,
             meet: false,
             throw: false,
             steer: None,
@@ -350,8 +353,9 @@ fn moves(text: &str) -> Result<Vec<Move>> {
         let (from, to) = path.split_once('>').unwrap_or((path, path));
         let throw = to.starts_with('>');
         Ok(Move {
-            from: point(from.trim_start_matches('~'))?,
-            seek: from.starts_with('~'),
+            from: point(from.trim_start_matches(['~', '^']))?,
+            seek: from.starts_with(['~', '^']),
+            flag: from.starts_with('^'),
             meet: path.contains(">~"),
             to: point(to.trim_start_matches(['>', '~']))?,
             throw,
@@ -411,7 +415,10 @@ fn rehearse(
             if now < turn.at + PRESS {
                 let far = |p: [f32; 3]| (p[0] - turn.from[0]).hypot(p[2] - turn.from[1]);
                 let people = show.world().things().values();
-                let people = people.filter(|t| t.pickable() == Some(bw2_world::Pick::Person));
+                let people = people.filter(|t| match turn.flag {
+                    true => t.is_flag(),
+                    false => t.pickable() == Some(bw2_world::Pick::Person),
+                });
                 let near = people.min_by(|a, b| far(a.position).total_cmp(&far(b.position)));
                 found = near.map_or(turn.from, |t| [t.position[0], t.position[2]]);
             }

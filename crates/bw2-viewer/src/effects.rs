@@ -31,6 +31,8 @@ pub enum Facing {
     Upright,
     /// Allungato in una direzione.
     Along(Vec3),
+    /// Nastro la cui base segue una direzione.
+    Strip(Vec3),
     /// Verticale, con la base in una direzione.
     Wall(Vec3),
 }

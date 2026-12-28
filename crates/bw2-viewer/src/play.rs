@@ -120,10 +120,21 @@ impl Show {
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
         let mut game = Game::new(program, world);
         // Alcune scene contano su oggetti preparati da altri script: si avviano nell'ordine dato.
-        // `NOME=VALORE` prepara una variabile, per cominciare da metà partita.
+        // `NOME=VALORE` prepara una variabile, per cominciare da metà partita;
+        // `NOME=@SPECIE/X/Z/CRESCITA` ci mette la creatura di chi gioca.
         for name in script.split(',') {
             if let Some((name, value)) = name.split_once('=') {
-                let value = bw2_script::vm::Value::float(value.parse()?);
+                let value = match value.strip_prefix('@') {
+                    Some(pet) => {
+                        let v = pet.split('/').map(str::parse::<f32>);
+                        let v = v.collect::<std::result::Result<Vec<_>, _>>()?;
+                        let [species, x, z, growth] = v[..] else {
+                            return Err("creatura: servono specie, x, z e crescita".into());
+                        };
+                        game.world.adopt_pet(species as u32, [x, 0.0, z], growth)
+                    }
+                    None => bw2_script::vm::Value::float(value.parse()?),
+                };
                 if !game.vm.set_global(name, value) {
                     return Err(format!("variabile {name} assente").into());
                 }
@@ -191,6 +202,7 @@ impl Show {
         let world = &self.game.world;
         let mut sprites = self.theatre.as_ref().map_or(Vec::new(), Theatre::sprites);
         sprites.extend(self.hints());
+        sprites.extend(self.leash());
         let camera = Camera::from_view(world.view());
         let mut figures = self.figures();
         let seconds = |clip: &str| Some(world.clips.get(clip)?.seconds);
@@ -270,6 +282,34 @@ impl Show {
         out
     }
 
+    /// Il guinzaglio: un nastro luminoso che pende un poco.
+    fn leash(&self) -> Vec<Sprite> {
+        const PIECES: usize = 12;
+        let Some(ends) = self.game.world.leash() else {
+            return Vec::new();
+        };
+        let [from, to] = ends.map(glam::Vec3::from);
+        let sag = from.distance(to) * 0.12;
+        let at = |i: usize| {
+            let k = i as f32 / PIECES as f32;
+            from.lerp(to, k) - glam::Vec3::Y * sag * 4.0 * k * (1.0 - k)
+        };
+        let piece = |i| {
+            let (a, b) = (at(i), at(i + 1));
+            Sprite {
+                texture: "aleash.dds".into(),
+                centre: (a + b) / 2.0,
+                half: [a.distance(b) / 2.0, 0.45],
+                angle: 0.0,
+                facing: Facing::Strip(b - a),
+                uv: [0.0, 0.0, 1.0, 1.0],
+                colour: [0.6, 0.8, 1.0, 0.9],
+                blend: Blend::Add,
+            }
+        };
+        (0..PIECES).map(piece).collect()
+    }
+
     fn figures(&self) -> Vec<Figure> {
         let world = &self.game.world;
         let figure = |(&id, t): (&u32, &Thing)| -> Option<Vec<Figure>> {
@@ -322,6 +362,7 @@ impl Show {
                 virtue: t.creature.as_ref().map_or(0.0, |c| c.virtue()),
                 rise: t.rise(),
                 tool: t.tool,
+                holder: t.holder,
                 fading: None,
             };
             if t.copies.is_empty() {

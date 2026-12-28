@@ -115,6 +115,27 @@ fn map_objects_and_units() {
 }
 
 #[test]
+fn map_towns_own_buildings_and_fields() {
+    use bw2_formats::map::{Map, ABODE, ROCK, TOWN};
+    let m = Map::parse(
+        "CREATE_TOWN(2, \"10,20\", \"PLAYER_ONE\", \"GREEK\")\n\
+        CREATE_BUILDING(2, \"5,6\", \"GREEK_ABODE_CREATURE_PEN\", 0, 1000, 0, 0, 0, 1.0, 0)\n\
+        CREATE_BUILDING(2, \"5,6\", \"GREEK_ABODE_A\", 0, 1000, 0, 0, 0, 1.0, 0)\n\
+        CREATE_MOBILE_STATIC(\"1,1\", \"Monolith Vertical\", 0, 0, 0, 0, 1)",
+    );
+    let sites = m.sites.iter().map(|s| (s.kind, s.town, s.building));
+    assert_eq!(
+        sites.collect::<Vec<_>>(),
+        [
+            (TOWN, Some(2), None),
+            (ABODE, Some(2), Some(13)),
+            (ABODE, Some(2), None),
+            (ROCK, None, None),
+        ]
+    );
+}
+
+#[test]
 fn model_rejects_garbage() {
     use bw2_formats::model::Model;
     let mut b = b"LiOnHeAdMODEL".to_vec();

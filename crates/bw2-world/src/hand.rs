@@ -1,6 +1,7 @@
 //! La mano di chi gioca, come la vedono gli script.
 
 use crate::{
+    tame::Press,
     thing::{ABODE, HEALTH},
     Vec3, World,
 };
@@ -26,6 +27,15 @@ pub struct Hand {
     pub taps: u32,
     /// Uno script ha chiesto di lasciare ciò che è in mano.
     pub emptied: bool,
+    /// Ultima pressione: su che cosa e quando.
+    pub(crate) last: Option<(Option<u32>, f32)>,
+    /// L'ultimo clic era doppio.
+    pub(crate) twice: bool,
+    /// Clic a mano ferma non ancora dimenticato, e se era doppio.
+    pub(crate) tapped: Option<bool>,
+    pub(crate) pressed: Option<Press>,
+    /// Secondi di carezze; negativo subito dopo uno schiaffo.
+    pub(crate) rubbed: f32,
     pub(crate) icon_shown: bool,
     /// Comando indicato dall'icona e variante.
     pub(crate) icon: (u32, u32),
@@ -34,6 +44,11 @@ pub struct Hand {
 }
 
 impl Hand {
+    /// Vero subito dopo uno schiaffo.
+    pub fn slapping(&self) -> bool {
+        self.rubbed < 0.0
+    }
+
     pub fn click(&mut self, id: u32) {
         self.clicked = Some(id);
     }

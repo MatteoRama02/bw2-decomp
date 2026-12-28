@@ -12,7 +12,12 @@ use crate::{
 };
 use bw2_formats::terrain::Terrain;
 use glam::Vec3;
-use std::{collections::HashSet, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    collections::HashSet,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalPosition,
@@ -21,6 +26,9 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorGrabMode, Window, WindowId},
 };
+
+/// Oltre questo tempo un clic diventa un trascinamento.
+const TAP: Duration = Duration::from_millis(350);
 
 struct Gpu {
     window: Arc<Window>,
@@ -42,6 +50,8 @@ struct App {
     steer: Steer,
     /// Dove si trovava il puntatore quando si è cominciato a girare.
     parked: Option<PhysicalPosition<f64>>,
+    /// Quando e dove si è premuto il tasto sinistro.
+    pressed: Option<(Instant, Option<PhysicalPosition<f64>>)>,
     /// Posizione del puntatore, in punti dello schermo.
     cursor: Option<PhysicalPosition<f64>>,
     hand: Hand,
@@ -75,6 +85,7 @@ pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
         keys: HashSet::new(),
         steer: Steer::default(),
         parked: None,
+        pressed: None,
         cursor: None,
         hand,
         ground,
@@ -246,6 +257,12 @@ impl App {
             if !self.steer.turning() {
                 self.steer.release();
             }
+            if let (Some((when, at)), Some(show)) = (self.pressed.take(), &mut self.show) {
+                let moved = at.zip(self.cursor);
+                let moved = moved.map_or(0.0, |(a, b)| (a.x - b.x).hypot(a.y - b.y));
+                let still = when.elapsed() < TAP && moved < 12.0;
+                show.world().let_go(still);
+            }
             let height = |x, z| self.ground.elevation_at(x, z);
             self.hand.release(&Land {
                 height: &height,
@@ -253,6 +270,7 @@ impl App {
                 solids: &self.solids,
             });
         } else if let Some(g) = &mut self.gpu {
+            self.pressed = Some((Instant::now(), self.cursor));
             let world = self.show.as_mut().map(Show::world);
             let bounds = |m: &str| g.renderer.bounds(m);
             let held = self.hand.grab(&self.extras.figures, world, &bounds);
@@ -405,7 +423,12 @@ impl ApplicationHandler for App {
                     if self.keys.is_empty() {
                         self.last = Instant::now();
                     }
-                    self.keys.insert(code);
+                    let again = !self.keys.insert(code);
+                    if let (KeyCode::KeyL, false, Some(show)) = (code, again, &mut self.show) {
+                        if show.lends_hand() {
+                            show.world().toggle_leash();
+                        }
+                    }
                     self.wake();
                 }
             }

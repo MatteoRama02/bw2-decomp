@@ -194,6 +194,7 @@ impl Stage {
                 virtue: 0.0,
                 rise: 1.0,
                 tool: None,
+                holder: None,
                 fading: None,
             });
         }

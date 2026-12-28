@@ -293,6 +293,8 @@ impl Scene {
                 kind: site.kind,
                 position: [site.x, terrain.elevation_at(site.x, site.z), site.z],
                 built: site.built,
+                town: site.town,
+                building: site.building,
                 door,
                 parts,
             });

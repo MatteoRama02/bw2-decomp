@@ -20,13 +20,15 @@ const SPEED: u32 = 12;
 const ALTITUDE: u32 = 25;
 const MARKER: u32 = 1;
 pub(crate) const ABODE: u32 = 2;
-const VILLAGER: u32 = 4;
-const CHILD: u32 = 5;
-const ANIMAL: u32 = 6;
-const MOBILE: u32 = 8;
+pub(crate) const VILLAGER: u32 = 4;
+pub(crate) const CHILD: u32 = 5;
+pub(crate) const ANIMAL: u32 = 6;
+pub(crate) const MOBILE: u32 = 8;
 const RESOURCE: u32 = 16;
+pub(crate) const TOWN: u32 = 9;
 pub(crate) const TREE: u32 = 22;
-const ROCK: u32 = 33;
+pub(crate) const ROCK: u32 = 33;
+pub(crate) const FIELD: u32 = 35;
 /// Secondi che un albero tagliato impiega a cadere.
 const FALL: f32 = 1.6;
 /// Tipo assegnato qui agli effetti: quello del gioco non è noto.
@@ -181,6 +183,10 @@ pub struct Thing {
     pub(crate) act: Option<Act>,
     pub(crate) walk: Option<Walk>,
     pub creature: Option<Creature>,
+    /// Creatura che lo tiene in mano.
+    pub holder: Option<u32>,
+    pub(crate) town: Option<u32>,
+    pub(crate) building: Option<u32>,
 }
 
 impl Thing {
@@ -218,6 +224,9 @@ impl Thing {
             act: None,
             walk: None,
             creature: None,
+            holder: None,
+            town: None,
+            building: None,
         }
     }
 
@@ -249,7 +258,7 @@ impl Thing {
 
     /// Come si afferra, se si può.
     pub fn pickable(&self) -> Option<Pick> {
-        let free = !(self.fixed || self.rooted || self.limbo);
+        let free = !(self.fixed || self.rooted || self.limbo || self.holder.is_some());
         self.body().filter(|_| free)
     }
 
@@ -333,6 +342,9 @@ impl Thing {
             (SPEED, Some(speed)) => return Value::float(speed),
             _ => {}
         }
+        if let (SCALE, Some(c)) = (id, &self.creature) {
+            return Value::float(c.growth());
+        }
         self.properties.get(&id).copied().unwrap_or(match id {
             HEALTH | SCALE => Value::float(1.0),
             SPEED => Value::float(WALK_SPEED / TURNS),
@@ -343,6 +355,13 @@ impl Thing {
 
     pub(crate) fn set_property(&mut self, id: u32, value: Value, ground: Option<f32>) {
         match id {
+            // Di una creatura è la crescita: l'isola 1 la porta a 0,23 e la 3 riparte da 0,3.
+            SCALE if self.creature.is_some() => {
+                if let Some(c) = &mut self.creature {
+                    c.grow(value.as_f32());
+                }
+                return;
+            }
             // Non resta memorizzato: lo sguardo può cambiare anche camminando.
             ANGLE => {
                 let (sin, cos) = value.as_f32().to_radians().sin_cos();
@@ -375,8 +394,10 @@ impl Thing {
     }
 
     pub fn scale(&self) -> f32 {
-        let own = self.creature.as_ref().map_or(1.0, Creature::scale);
-        self.property(SCALE).as_f32() * own
+        match &self.creature {
+            Some(c) => c.scale(),
+            None => self.property(SCALE).as_f32(),
+        }
     }
 
     /// Animazione chiesta dallo script, con i secondi già trascorsi.
@@ -392,7 +413,7 @@ impl Thing {
     pub(crate) fn busy(&self) -> bool {
         self.walk.is_some()
             || self.act.as_ref().is_some_and(|a| a.loops >= 0.0)
-            || self.creature.as_ref().is_some_and(|c| c.toward.is_some())
+            || (self.creature.as_ref()).is_some_and(|c| c.toward.is_some() || c.task.is_some())
     }
 
     pub(crate) fn face(&mut self, to: Vec3) {

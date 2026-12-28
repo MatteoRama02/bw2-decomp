@@ -530,6 +530,8 @@ fn fixture(kind: u32, x: f32, built: f32) -> Fixture {
         kind,
         position: [x, 0.0, 0.0],
         built,
+        town: None,
+        building: None,
         door: Some([x, 0.0, 2.0]),
         parts: vec![(model, [x, 0.0, 0.0, 1.0, 1.0, 0.0])],
     }
@@ -938,4 +940,245 @@ fn scripts_choose_how_high_a_sound_is() {
         }
     };
     assert_eq!((pitch(1.4), pitch(-1.0)), (1.4, 1.0));
+}
+
+/// La creatura di chi gioca, alta 6,3 metri, con le animazioni che servono ai suoi compiti.
+fn with_pet() -> (World, Value) {
+    let mut w = world();
+    for (name, seconds, distance) in [
+        ("n_move_walk", 1.0, 26.05),
+        ("n_pickup_front_right", 2.0, 0.0),
+        ("n_object_remove_eat", 4.0, 0.0),
+        ("n_object_remove_put_down", 2.0, 0.0),
+        ("n_punish_head_slap_r", 1.0, 0.0),
+        ("n_reward_head", 1.0, 0.0),
+    ] {
+        let clip = ClipInfo { seconds, distance };
+        w.clips.insert(format!("bcow/{name}"), clip);
+    }
+    let pet = w.adopt_pet(1, [0.0; 3], 0.3);
+    (w, pet)
+}
+
+fn is(w: &mut World, name: &str, arguments: &[Value]) -> bool {
+    named(w, name, arguments).pop() == Value::bool(true)
+}
+
+fn seconds(w: &mut World, seconds: f32) {
+    (0..(seconds * 20.0) as u32).for_each(|_| w.advance(0.05));
+}
+
+/// Preme e lascia subito.
+fn tap(w: &mut World, over: Option<u32>) -> bool {
+    let taken = w.press(over);
+    w.let_go(true);
+    taken
+}
+
+/// `GET_OBJECT_HELD` di una creatura: quella della mano ha lo stesso nome.
+const HELD_BY: u32 = 372;
+
+fn villager(w: &mut World, x: f32) -> Value {
+    integers(w, CREATE, &[4, 26], &[x, 0.0, 0.0]).pop()
+}
+
+#[test]
+fn the_leash_is_taken_with_a_click_and_commands_the_creature() {
+    let (mut w, pet) = with_pet();
+    let zero = Value::int(0);
+    named(&mut w, "SET_LEASH_WORKS", &[zero, pet]);
+    tap(&mut w, Some(pet.bits));
+    w.toggle_leash();
+    assert!(!is(&mut w, "IS_LEASHED", &[pet]));
+    named(&mut w, "SET_LEASH_WORKS", &[Value::int(1), pet]);
+    assert!(tap(&mut w, Some(pet.bits)));
+    assert!(is(&mut w, "IS_LEASHED", &[pet]));
+    assert!(w.leash().is_some());
+    // Un clic a terra è un ordine, un trascinamento no.
+    seconds(&mut w, 1.0);
+    w.hand.position = [20.0, 0.0, 0.0];
+    assert!(!w.press(None));
+    w.let_go(false);
+    seconds(&mut w, 1.0);
+    assert_eq!(w.things()[&pet.bits].position, [0.0; 3]);
+    tap(&mut w, None);
+    assert!(is(
+        &mut w,
+        "MOUSE_BUTTON_DOUBLE_CLICKED_OR_CLICKED",
+        &[zero, zero]
+    ));
+    named(&mut w, "CLEAR_CLICKED_BUTTON", &[zero, zero]);
+    assert!(!is(
+        &mut w,
+        "MOUSE_BUTTON_DOUBLE_CLICKED_OR_CLICKED",
+        &[zero, zero]
+    ));
+    seconds(&mut w, 30.0);
+    assert!((w.things()[&pet.bits].position[0] - 20.0).abs() < 0.5);
+    w.toggle_leash();
+    assert!(!is(&mut w, "IS_LEASHED", &[pet]) && w.leash().is_none());
+}
+
+#[test]
+fn a_double_click_ties_the_creature_to_a_rock() {
+    let (mut w, pet) = with_pet();
+    w.fixtures = vec![fixture(33, 12.0, 1.0), fixture(2, 50.0, 1.0)];
+    let rock = call_near(&mut w, 33, 12.0, 5.0);
+    let house = call_near(&mut w, 2, 50.0, 5.0);
+    let twice = [rock, Value::int(1), Value::int(0)];
+    assert_eq!(w.still_at([51.0, 0.0, 0.0]), Some(house.bits));
+    assert_eq!(w.still_at([30.0, 0.0, 0.0]), None);
+    w.toggle_leash();
+    tap(&mut w, Some(rock.bits));
+    assert!(!is(&mut w, "GAME_THING_CLICKED", &twice));
+    // Due clic lontani nel tempo restano due clic.
+    seconds(&mut w, 1.0);
+    tap(&mut w, Some(rock.bits));
+    assert!(!is(&mut w, "IS_LEASHED_TO_OBJECT", &[pet, rock]));
+    seconds(&mut w, 0.2);
+    tap(&mut w, Some(rock.bits));
+    assert!(is(&mut w, "GAME_THING_CLICKED", &twice));
+    assert!(is(&mut w, "IS_LEASHED_TO_OBJECT", &[pet, rock]));
+    named(&mut w, "ATTACH_OBJECT_LEASH_TO_HAND", &[pet]);
+    assert!(!is(&mut w, "IS_LEASHED_TO_OBJECT", &[pet, rock]));
+    assert!(is(&mut w, "IS_LEASHED", &[pet]));
+}
+
+#[test]
+fn a_leashed_creature_can_be_sent_to_what_no_script_has_found() {
+    let (mut w, pet) = with_pet();
+    w.fixtures = vec![fixture(22, 12.0, 1.0), fixture(35, 40.0, 1.0)];
+    assert_eq!(w.point_out([12.0, 0.0, 0.0]), None);
+    w.toggle_leash();
+    assert_eq!(w.point_out([20.0, 0.0, 0.0]), None);
+    let tree = w.point_out([12.5, 0.0, 0.0]).unwrap();
+    tap(&mut w, Some(tree));
+    tap(&mut w, Some(tree));
+    let tied = named(&mut w, "GET_OBJECT_OBJECT_LEASHED_TO", &[pet]).pop();
+    assert_eq!(tied.bits, tree);
+    let field = w.point_out([44.0, 0.0, 0.0]);
+    assert!(field.is_none(), "la creatura è legata all'albero");
+    named(&mut w, "ATTACH_OBJECT_LEASH_TO_HAND", &[pet]);
+    let field = w.point_out([44.0, 0.0, 0.0]).unwrap();
+    tap(&mut w, Some(field));
+    let doing = named(&mut w, "GET_CREATURE_CURRENT_ACTION", &[pet]).pop();
+    assert_eq!(doing, Value::int(48));
+    seconds(&mut w, 40.0);
+    assert_eq!(w.things()[&field].rise(), 0.75);
+}
+
+#[test]
+fn a_creature_picks_up_a_villager_and_eats_or_frees_them() {
+    let zero = Value::int(0);
+    for (action, eaten) in [(9, true), (49, false)] {
+        let (mut w, pet) = with_pet();
+        w.ground = Some(Box::new(|_, _| 0.0));
+        let who = villager(&mut w, 20.0);
+        let order = |w: &mut World, action, target| {
+            named(
+                w,
+                "CREATURE_DO_ACTION",
+                &[pet, Value::int(action), target, zero],
+            );
+        };
+        let held = |w: &mut World| integers(w, HELD_BY, &[pet.bits as i32], &[]).pop().bits;
+        let done = |w: &mut World| is(w, "HAS_CREATURE_FINISHED_SCRIPT_ACTION", &[pet]);
+        order(&mut w, 264, who);
+        assert!(!done(&mut w) && held(&mut w) == 0);
+        assert_eq!(
+            named(&mut w, "GET_CREATURE_CURRENT_ACTION", &[pet]).pop(),
+            Value::int(264)
+        );
+        seconds(&mut w, 40.0);
+        assert!(done(&mut w));
+        assert_eq!(held(&mut w), who.bits);
+        // In mano alla creatura non cammina e chi gioca non può prenderlo.
+        assert_eq!(w.things()[&who.bits].pickable(), None);
+        assert!(w.things()[&who.bits].position[1] > 1.0);
+        order(&mut w, action, who);
+        seconds(&mut w, 6.0);
+        assert!(done(&mut w) && held(&mut w) == 0);
+        assert_eq!(!w.things().contains_key(&who.bits), eaten);
+        if !eaten {
+            assert_eq!(w.things()[&who.bits].position[1], 0.0);
+        }
+    }
+}
+
+#[test]
+fn unknown_creature_actions_are_reported_and_do_not_block() {
+    let (mut w, pet) = with_pet();
+    let zero = Value::int(0);
+    named(
+        &mut w,
+        "CREATURE_DO_ACTION",
+        &[pet, Value::int(82), pet, zero],
+    );
+    assert!(is(&mut w, "HAS_CREATURE_FINISHED_SCRIPT_ACTION", &[pet]));
+    assert_eq!(w.missing.len(), 1);
+}
+
+#[test]
+fn slow_strokes_reward_and_fast_ones_punish() {
+    let feedback = |speed: f32| {
+        let (mut w, pet) = with_pet();
+        w.toggle_leash();
+        assert!(w.press(Some(pet.bits)) && w.petting());
+        (0..60).for_each(|_| w.rub(speed, 1.0 / 60.0));
+        w.let_go(false);
+        assert!(!w.petting());
+        let read = |w: &mut World| named(w, "GET_CREATURE_FEEDBACK", &[pet]).pop().as_f32();
+        let value = read(&mut w);
+        named(
+            &mut w,
+            "SET_SCRIPT_CREATURE_INTERACT",
+            &[Value::int(1), pet],
+        );
+        assert_eq!(read(&mut w), 0.0);
+        (
+            value,
+            w.things()[&pet.bits].animation().map(|a| a.0.to_owned()),
+        )
+    };
+    let (punished, clip) = feedback(3.0);
+    assert!(punished < 0.0);
+    assert_eq!(clip.as_deref(), Some("bcow/n_punish_head_slap_r"));
+    let (rewarded, clip) = feedback(0.3);
+    assert!(rewarded > 0.0);
+    assert_eq!(clip.as_deref(), Some("bcow/n_reward_head"));
+    assert_eq!(feedback(0.0).0, 0.0);
+}
+
+#[test]
+fn towns_have_fields_and_buildings() {
+    let mut w = world();
+    let own = |mut f: Fixture, town, building| {
+        (f.town, f.building) = (Some(town), building);
+        f
+    };
+    w.fixtures = vec![
+        own(fixture(9, 0.0, 1.0), 3, None),
+        own(fixture(35, 5.0, 1.0), 3, None),
+        own(fixture(35, 9.0, 1.0), 4, None),
+        own(fixture(2, 7.0, 0.5), 3, Some(13)),
+    ];
+    let town = named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(3.0)]).pop();
+    assert_eq!(w.things()[&town.bits].kind, 9);
+    assert_eq!(
+        named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(8.0)])
+            .pop()
+            .bits,
+        0
+    );
+    let field = [Value::int(35), Value::int(5000), town, Value::int(1)];
+    let first = named(&mut w, "CALL_IN", &field).pop();
+    assert_eq!(w.things()[&first.bits].position[0], 5.0);
+    // L'unico campo della città è già stato trovato.
+    assert_eq!(named(&mut w, "CALL_IN", &field).pop().bits, 0);
+    let mut pen = |built| {
+        let ask = [Value::int(13), town, Value::float(built), Value::int(0)];
+        named(&mut w, "CALL_BUILDING_IN_TOWN", &ask).pop().bits
+    };
+    assert_eq!(pen(1.0), 0);
+    assert_ne!(pen(0.5), 0);
 }

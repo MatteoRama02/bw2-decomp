@@ -24,6 +24,7 @@ pub const OBJECT: u32 = 8;
 pub const ROCK: u32 = 33;
 pub const TREE: u32 = 22;
 pub const FIELD: u32 = 35;
+pub const TOWN: u32 = 9;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Site {
@@ -32,7 +33,21 @@ pub struct Site {
     pub built: f32,
     pub x: f32,
     pub z: f32,
+    /// Città a cui appartiene; per una città, il suo numero.
+    pub town: Option<u32>,
+    /// Tipo di edificio, se si sa con che numero lo chiamano gli script.
+    pub building: Option<u32>,
     pub objects: Vec<Object>,
+}
+
+/// Lo dicono le variabili in cui gli script mettono ciò che trovano: `L3CreaturePen` e
+/// `TUT_StoragePit`. Per gli altri edifici non c'è una prova altrettanto chiara.
+fn building(name: &str) -> Option<u32> {
+    match name.split_once("_ABODE_")?.1 {
+        "STORAGE_PIT" => Some(7),
+        "CREATURE_PEN" => Some(13),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -143,6 +158,8 @@ impl Map {
             built: 1.0,
             x: centre.x,
             z: centre.z,
+            town: id(a, 0),
+            building: None,
             objects: self.objects[first..].to_vec(),
         });
     }
@@ -184,7 +201,32 @@ impl Map {
                 built,
                 x,
                 z,
+                town: None,
+                building: None,
                 objects,
+            });
+        }
+    }
+
+    fn add_building(&mut self, args: &[String], built: f32, first: usize) {
+        let known = self.sites.len();
+        self.add_site(ABODE, built, first);
+        for site in &mut self.sites[known..] {
+            site.town = id(args, 0);
+            site.building = args.get(2).and_then(|name| building(name));
+        }
+    }
+
+    fn add_town(&mut self, args: &[String]) {
+        if let Some(Object { x, z, .. }) = object(args, 1, String::new(), 0.0, 1.0) {
+            self.sites.push(Site {
+                kind: TOWN,
+                built: 1.0,
+                x,
+                z,
+                town: id(args, 0),
+                building: None,
+                objects: Vec::new(),
             });
         }
     }
@@ -210,7 +252,7 @@ impl Map {
                 // Il nono argomento è l'avanzamento dei lavori: i cantieri non si disegnano.
                 "CREATE_BUILDING" if number(&a, 8).is_some_and(|built| built < 1.0) => {
                     map.add_named(&a, 1, 2, thousandths(&a, 3), thousandths(&a, 4));
-                    map.add_site(ABODE, number(&a, 8).unwrap_or(0.0), first);
+                    map.add_building(&a, number(&a, 8).unwrap_or(0.0), first);
                     map.objects.truncate(first);
                 }
                 "CREATE_BUILDING"
@@ -226,6 +268,7 @@ impl Map {
                     }
                 }
                 "CREATE_FIELD" => map.add_field(&a),
+                "CREATE_TOWN" => map.add_town(&a),
                 "CREATE_MOBILE_STATIC" => map.add_named(&a, 0, 1, number(&a, 4), number(&a, 6)),
                 "START_CAMERA_POS" => {
                     let v: Vec<f32> = (0..6).filter_map(|i| number(&a, i)).collect();
@@ -235,10 +278,17 @@ impl Map {
             }
             match name {
                 "CREATE_TREE" => map.add_site(TREE, 1.0, first),
-                "CREATE_BUILDING" | "CREATE_TOWN_CENTRE" => map.add_site(ABODE, 1.0, first),
+                "CREATE_BUILDING" | "CREATE_TOWN_CENTRE" => map.add_building(&a, 1.0, first),
                 "CREATE_NAMED_FEATURE" => map.add_site(FEATURE, 1.0, first),
                 "CREATE_MOBILE_STATIC" => {
-                    const ROCKS: [&str; 4] = ["m_rock", "m_boulder", "m_orerock", "m_moai"];
+                    // Il monolito dell'isola 3 è la roccia a cui si lega la creatura.
+                    const ROCKS: [&str; 5] = [
+                        "m_rock",
+                        "m_boulder",
+                        "m_orerock",
+                        "m_moai",
+                        "m_generic_monolith",
+                    ];
                     let object = map.objects.get(first);
                     let rock = object.is_some_and(|o| ROCKS.iter().any(|r| o.model.starts_with(r)));
                     map.add_site(if rock { ROCK } else { OBJECT }, 1.0, first);

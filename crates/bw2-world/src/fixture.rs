@@ -12,12 +12,16 @@ pub struct Fixture {
     pub position: Vec3,
     /// Avanzamento dei lavori, da 0 a 1.
     pub built: f32,
+    /// Città a cui appartiene; per una città, il suo numero.
+    pub town: Option<u32>,
+    /// Tipo di edificio, quando è noto.
+    pub building: Option<u32>,
     pub door: Option<Vec3>,
     pub parts: Vec<Placed>,
 }
 
 /// Valore che negli script sta per "qualunque sottotipo".
-const ANY: u32 = 5000;
+pub(crate) const ANY: u32 = 5000;
 
 impl World {
     /// L'oggetto più vicino a un punto, fra quelli degli script e quelli dell'isola.
@@ -57,7 +61,50 @@ impl World {
         Some(id)
     }
 
-    fn adopt(&mut self, i: usize) -> u32 {
+    /// La città con un certo numero.
+    pub(crate) fn town(&mut self, number: u32) -> Option<u32> {
+        self.first(|t| t.kind == thing::TOWN && t.town == Some(number))
+            .or_else(|| {
+                let same = |f: &Fixture| f.kind == thing::TOWN && f.town == Some(number);
+                let i = self.fixtures.iter().position(same)?;
+                Some(self.adopt(i))
+            })
+    }
+
+    /// Un oggetto di una città; con `fresh` solo se nessuno script l'ha già trovato.
+    pub(crate) fn call_in(&mut self, kind: u32, town: u32, fresh: bool) -> Option<u32> {
+        let town = self.things.get(&town)?.town?;
+        let of = Some(town);
+        let id = self
+            .first(|t| t.kind == kind && t.town == of && !(fresh && t.called))
+            .or_else(|| {
+                let same = |f: &Fixture| f.kind == kind && f.town == of;
+                let i = self.fixtures.iter().position(same)?;
+                Some(self.adopt(i))
+            })?;
+        self.things.get_mut(&id)?.called = true;
+        Some(id)
+    }
+
+    /// Un edificio di una città, costruito almeno fino al punto chiesto.
+    pub(crate) fn building(&mut self, building: u32, town: u32, built: f32) -> Option<u32> {
+        let town = self.things.get(&town)?.town?;
+        let (of, building) = (Some(town), Some(building));
+        let ready = |t: &Thing| t.property(thing::BUILT).as_f32() >= built;
+        self.first(|t| t.building == building && t.town == of && ready(t))
+            .or_else(|| {
+                let same = |f: &Fixture| f.building == building && f.town == of && f.built >= built;
+                let i = self.fixtures.iter().position(same)?;
+                Some(self.adopt(i))
+            })
+    }
+
+    fn first(&self, test: impl Fn(&Thing) -> bool) -> Option<u32> {
+        let found = self.things.iter().find(|(_, t)| !t.limbo && test(t));
+        found.map(|(&id, _)| id)
+    }
+
+    pub(crate) fn adopt(&mut self, i: usize) -> u32 {
         let f = self.fixtures.swap_remove(i);
         let id = self.new_id().bits;
         self.things.insert(id, Thing::from_fixture(f));
@@ -98,6 +145,7 @@ impl Thing {
     fn from_fixture(f: Fixture) -> Self {
         let mut t = Self::new(f.kind, 0, f.position);
         t.door = f.door;
+        (t.town, t.building) = (f.town, f.building);
         t.set_property(thing::BUILT, bw2_script::vm::Value::float(f.built), None);
         if let Some((model, [.., scale, cos, sin])) = f.parts.first() {
             t.mesh = Some(model.clone());

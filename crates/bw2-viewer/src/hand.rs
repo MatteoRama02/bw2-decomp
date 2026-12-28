@@ -134,6 +134,9 @@ pub struct Hand {
     parting: Option<(&'static str, f32)>,
     /// Comando della telecamera in corso.
     pub steering: Option<u32>,
+    /// Direzione del puntatore al fotogramma prima, e a che velocità gira.
+    aim: Option<Vec3>,
+    rush: f32,
     pub taken: Vec<Taken>,
 }
 
@@ -268,6 +271,8 @@ impl Hand {
             grip: Vec3::ZERO,
             parting: None,
             steering: None,
+            aim: None,
+            rush: 0.0,
             taken: Vec::new(),
         }
     }
@@ -515,21 +520,35 @@ impl Hand {
         }
     }
 
-    /// Prende ciò che sta sotto la mano; falso se non c'è niente da prendere.
+    /// Prende ciò che sta sotto la mano, o dà un ordine alla creatura; falso se non c'è
+    /// niente da prendere.
     pub fn grab(
         &mut self,
         figures: &[Figure],
         mut world: Option<&mut World>,
         bounds: Bounds,
     ) -> bool {
-        if let Some(w) = world.as_deref_mut() {
-            w.hand.taps += 1;
-        }
         let over = self.over;
         let id = over.and_then(|t| self.thing(t));
+        if let Some(w) = world.as_deref_mut() {
+            // Ciò che non si può sollevare, come un campo, lo riconosce il mondo.
+            let still = || w.hand.over.filter(|_| over.is_none());
+            let mut id = id.or_else(still);
+            if id.is_none() {
+                id = w.point_out(match over {
+                    Some(Target::Stock(s, i)) => {
+                        let [x, y, z, ..] = self.stock[s].placed[i];
+                        [x, y, z]
+                    }
+                    _ => self.point.into(),
+                });
+            }
+            if w.press(id) {
+                return true;
+            }
+        }
         let mut allowed = None;
         if let (Some(id), Some(world)) = (id, world) {
-            world.hand.click(id);
             allowed = world.things().get(&id).and_then(|t| t.pickable());
         }
         let index = match over {
@@ -620,13 +639,19 @@ impl Hand {
         }
         if let Some((eye, direction)) = ray {
             self.point_at(dt, eye, direction, land, figures, bounds);
+            self.pet(dt, eye, direction, world.as_deref_mut());
             self.gesticulate(dt, world.as_deref());
         }
         if let Some(w) = world.as_deref_mut() {
             w.hand.position = self.point.into();
-            w.hand.over = self.over.and_then(|t| self.thing(t));
+            let over = self.over.and_then(|t| self.thing(t));
+            w.hand.over = match self.over {
+                None => w.still_at(self.point.into()),
+                _ => over,
+            };
             w.hand.held = self.held.and_then(|i| self.loose[i].thing);
-            w.hand.action = self.held.map(|_| bw2_world::ACT).or(self.steering);
+            let acting = self.held.is_some() || w.petting();
+            w.hand.action = acting.then_some(bw2_world::ACT).or(self.steering);
         }
         if let Some(w) = world.as_deref_mut() {
             self.launch(figures, w, bounds);
@@ -634,6 +659,30 @@ impl Hand {
         self.collide(figures, world.as_deref_mut(), bounds);
         self.move_loose(dt, land, figures, world);
         figures.extend(self.figure.clone());
+    }
+
+    /// Sulla creatura la mano resta alla sua distanza, e conta quanto si muove in fretta.
+    fn pet(&mut self, dt: f32, eye: Vec3, direction: Vec3, world: Option<&mut World>) {
+        let moved = self
+            .aim
+            .replace(direction)
+            .map_or(0.0, |d| d.distance(direction));
+        if dt > 0.0 {
+            self.rush += (moved / dt - self.rush) * (1.0 - (-15.0 * dt).exp());
+        }
+        let Some(w) = world.filter(|w| w.petting()) else {
+            return;
+        };
+        let pet = w.pet().and_then(|id| w.things().get(&id));
+        let Some(at) = pet.map(|t| Vec3::from(t.position)) else {
+            return;
+        };
+        self.point = eye + direction * at.distance(eye);
+        w.hand.position = self.point.into();
+        if let Some(f) = &mut self.figure {
+            f.position = self.point.into();
+        }
+        w.rub(self.rush, dt);
     }
 
     /// Sceglie il gesto secondo ciò che la mano sta facendo.
@@ -649,7 +698,15 @@ impl Hand {
             Some(bw2_world::TURN) => Some("camera_rotate"),
             _ => None,
         };
+        let petting = world.filter(|w| w.petting()).map(|w| {
+            if w.hand.slapping() {
+                "creature_punish_slap_forehand"
+            } else {
+                "creature_reward_scratch"
+            }
+        });
         let clip = match (held, self.parting, self.over) {
+            _ if petting.is_some() => petting.unwrap_or_default(),
             (None, ..) if steering.is_some() => steering.unwrap_or_default(),
             (Some(Kind::Tree), ..) => "standard_hold_side",
             (Some(_), ..) => "standard_hold_above",
@@ -753,6 +810,7 @@ impl Hand {
             virtue: 0.0,
             rise: 1.0,
             tool: None,
+            holder: None,
             fading: None,
         });
     }
@@ -848,6 +906,7 @@ impl Hand {
                         virtue: 0.0,
                         rise: 1.0,
                         tool: None,
+                        holder: None,
                         fading: None,
                     });
                     let last = figures.len() - 1;
@@ -891,7 +950,13 @@ fn thing_bounds(f: &Figure, person: bool, bounds: Bounds) -> (Vec3, Vec3) {
     if person {
         return PERSON;
     }
-    bounds(&f.model).unwrap_or((Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5)))
+    let all = bounds(&f.model);
+    // Lo stesso vale per le creature, che hanno le animazioni con il nome del modello davanti.
+    if let (Some((lo, hi)), true) = (all, f.clip.contains('/')) {
+        let wide = (hi.y - lo.y) * 0.22;
+        return (Vec3::new(-wide, lo.y, -wide), Vec3::new(wide, hi.y, wide));
+    }
+    all.unwrap_or((Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5)))
 }
 
 fn thing_place(f: &Figure, person: bool, bounds: Bounds) -> Place {
@@ -1040,6 +1105,7 @@ mod tests {
                 virtue: 0.0,
                 rise: 1.0,
                 tool: None,
+                holder: None,
                 fading: None,
             }]
         };

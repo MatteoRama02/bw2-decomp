@@ -12,6 +12,7 @@ mod hand;
 mod objectives;
 mod sound;
 mod steer;
+mod tame;
 mod thing;
 
 pub use advisor::{Act as AdvisorAct, Advisor, Advisors, Aim};
@@ -30,7 +31,8 @@ pub use sound::Sound;
 use sound::Sounds;
 use std::collections::{BTreeMap, HashMap};
 pub use steer::{Freedom, Motion, Steering, Take, ACT, MOVE, TURN};
-use thing::{Act, Walk};
+pub use tame::Tether;
+use thing::Act;
 pub use thing::{ClipInfo, Effect, Thing};
 
 /// Quanto si sposta l'inquadratura per ogni unità di forza, rispetto alla distanza.
@@ -217,6 +219,7 @@ impl World {
         for t in self.things.values_mut() {
             t.advance(dt * self.speed, &self.clips, self.ground.as_deref());
         }
+        self.work();
         self.move_effects();
         self.detach();
         self.fade.advance(dt);
@@ -604,6 +607,9 @@ impl Host for World {
                 if let Some(t) = self.things.get_mut(&thing) {
                     let model = t.creature.as_ref().map(|c| c.model);
                     let clip = model.zip(name).map(|(m, name)| format!("{m}/{name}"));
+                    if let Some(c) = &mut t.creature {
+                        c.task = None;
+                    }
                     // Non tutte le specie hanno tutte le animazioni.
                     let clip = clip.filter(|c| self.clips.contains_key(c));
                     t.act = clip.map(|clip| Act {
@@ -628,9 +634,8 @@ impl Host for World {
                 }
             }
             "CREATURE_FORCE_FINISH" => {
-                if let Some(t) = self.things.get_mut(&s.pop().bits) {
-                    (t.act, t.walk) = (None, None);
-                }
+                let id = s.pop().bits;
+                self.interrupt(id);
             }
             "CREATURE_SET_PLAYER" => {
                 let (id, player) = (s.pop().bits, number(s));
@@ -655,13 +660,8 @@ impl Host for World {
                 // Il significato degli ultimi tre valori resta da capire.
                 let (_flag, _mode, _radius) = (s.pop(), s.pop(), number(s));
                 let to = s.pop_vector();
-                if let Some(t) = self.things.get_mut(&s.pop().bits) {
-                    t.act = None;
-                    t.walk = Some(Walk { to, time: 0.0 });
-                    if let Some(c) = &mut t.creature {
-                        c.toward = None;
-                    }
-                }
+                let id = s.pop().bits;
+                self.send(id, to);
             }
             "PLAYED" | "HAS_CREATURE_FINISHED_SCRIPT_ACTION" => {
                 let id = s.pop().bits;
@@ -1138,24 +1138,144 @@ impl Host for World {
                     t.face(to);
                 }
             }
+            "SET_LEASH_WORKS" => {
+                let id = s.pop().bits;
+                let works = s.pop().bits != 0;
+                if let Some(c) = self.creature_mut(id) {
+                    c.leashable = works;
+                }
+            }
+            "IS_LEASHED" => {
+                let id = s.pop().bits;
+                s.push(Value::bool(self.tether(id).is_some()));
+            }
+            "IS_LEASHED_TO_OBJECT" => {
+                let to = Tether::Thing(s.pop().bits);
+                let id = s.pop().bits;
+                s.push(Value::bool(self.tether(id) == Some(to)));
+            }
+            "GET_OBJECT_OBJECT_LEASHED_TO" => {
+                let bits = match self.tether(s.pop().bits) {
+                    Some(Tether::Thing(id)) => id,
+                    _ => 0,
+                };
+                s.push(Value { bits, kind: OBJECT });
+            }
+            "ATTACH_OBJECT_LEASH_TO_OBJECT" | "ATTACH_OBJECT_LEASH_TO_HAND" => {
+                let to = if n.pops == 2 {
+                    Tether::Thing(s.pop().bits)
+                } else {
+                    Tether::Hand
+                };
+                let id = s.pop().bits;
+                if let Some(c) = self.creature_mut(id) {
+                    c.tether = Some(to);
+                }
+            }
+            "CREATURE_DO_ACTION" => {
+                // L'ultimo valore è sempre zero.
+                s.pop();
+                let (target, action) = (s.pop().bits, s.pop().bits);
+                if !self.assign(s.pop().bits, action, target) {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+            }
+            "GET_CREATURE_CURRENT_ACTION" => {
+                let action = self.action(s.pop().bits);
+                s.push(action);
+            }
+            "SET_SCRIPT_CREATURE_INTERACT" => {
+                // Da qui lo script aspetta un premio o una punizione: quelli di prima non contano.
+                let id = s.pop().bits;
+                if s.pop().bits != 0 {
+                    if let Some(c) = self.creature_mut(id) {
+                        c.feedback = 0.0;
+                    }
+                }
+            }
+            "GET_CREATURE_FEEDBACK" => {
+                let c = self.creature_mut(s.pop().bits);
+                s.push(Value::float(c.map_or(0.0, |c| c.feedback)));
+            }
+            "SET_CREATURE_TOOLTIP" => {
+                let line = s.pop().bits as usize;
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.title = Some(line);
+                }
+            }
+            "CLEAR_CREATURE_TOOLTIP" => {
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.title = None;
+                }
+            }
+            "MOUSE_BUTTON_DOUBLE_CLICKED_OR_CLICKED" => {
+                // Prima il tasto: 0 è quello delle azioni, 1 quello che sposta la telecamera.
+                // Qui è lo stesso, ma `Land1WatchClicks` usa 1 per correggere chi sbaglia.
+                let twice = s.pop().bits != 0;
+                let acting = s.pop().bits == 0;
+                let tapped = self.hand.tapped.is_some_and(|t| t || !twice);
+                s.push(Value::bool(acting && tapped));
+            }
+            "CLEAR_CLICKED_BUTTON" => {
+                s.pop();
+                s.pop();
+                self.hand.tapped = None;
+            }
+            "GET_TOWN_WITH_ID" => {
+                let town = self.town(number(s) as u32);
+                s.push(Value {
+                    bits: town.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "CALL_BUILDING_IN_TOWN" => {
+                s.pop();
+                let (built, town, kind) = (number(s), s.pop().bits, s.pop().bits);
+                let found = self.building(kind, town, built);
+                if found.is_none() {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                s.push(Value {
+                    bits: found.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "CALL_IN" => {
+                // Come CALL_NEAR, 1 alla fine non ridà ciò che è già stato trovato.
+                let fresh = s.pop().bits != 0;
+                let (town, sub, kind) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                let any = sub == fixture::ANY && kind == thing::FIELD;
+                if !any {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                let found = any.then(|| self.call_in(kind, town, fresh)).flatten();
+                s.push(Value {
+                    bits: found.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
             "GET_HAND_POSITION" => s.push_vector(self.hand.position),
             "GET_OBJECT_HAND_IS_OVER" | "GET_OBJECT_HELD" => {
-                (0..n.pops).for_each(|_| {
-                    s.pop();
-                });
                 let held = n.name == "GET_OBJECT_HELD";
-                let id = if held { self.hand.held } else { self.hand.over };
+                // Con un valore chiede che cosa tiene quella creatura.
+                let id = match (held, n.pops) {
+                    (true, 1) => self.held_by(s.pop().bits),
+                    (true, _) => self.hand.held,
+                    _ => self.hand.over,
+                };
                 s.push(Value {
                     bits: id.unwrap_or(0),
                     kind: OBJECT,
                 });
             }
             "GAME_THING_CLICKED" => {
-                // I due valori dopo l'oggetto sono quasi sempre zero: significato ignoto.
+                // Il valore dopo l'oggetto chiede un doppio clic: vale 1 solo dove i consiglieri
+                // dicono "clicca due volte". L'ultimo è sempre zero.
                 s.pop();
-                s.pop();
+                let twice = s.pop().bits != 0;
                 let id = s.pop().bits;
-                s.push(Value::bool(self.hand.clicked == Some(id)));
+                let clicked = self.hand.clicked == Some(id) && (self.hand.twice || !twice);
+                s.push(Value::bool(clicked));
             }
             "GET_OBJECT_CLICKED" => {
                 s.pop();

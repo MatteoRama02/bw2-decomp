@@ -41,6 +41,8 @@ pub struct Figure {
     pub tool: Option<&'static str>,
     /// Indole di una creatura, da -1 a 1: cambia la pelle.
     pub virtue: f32,
+    /// Oggetto degli script che lo tiene in mano: va disegnato lì.
+    pub holder: Option<u32>,
     /// Animazione che sta finendo: nome, istante e quanto conta ancora, da 0 a 1.
     pub fading: Option<(String, f32, f32)>,
 }
@@ -48,6 +50,18 @@ pub struct Figure {
 /// Osso `Weapon` nello scheletro delle persone, che ha 45 ossa.
 const WEAPON: usize = 1;
 const PERSON_BONES: usize = 45;
+/// Altezza della vita di una persona.
+const WAIST: f32 = 1.0;
+
+/// Palmo con cui ogni creatura raccoglie: è l'osso da cui partono le dita.
+fn palm(clip: &str) -> Option<usize> {
+    match clip.split_once('/')?.0 {
+        "bape" => Some(69),
+        "bcow" | "btiger" | "blion" => Some(59),
+        "bwolf" => Some(64),
+        _ => None,
+    }
+}
 
 /// Dagli assi e dall'origine di un osso alla matrice che moltiplica vettori colonna.
 fn columns(frame: &[[f32; 3]; 4]) -> Matrix {
@@ -133,6 +147,21 @@ impl Studio {
             libraries,
             clips,
         })
+    }
+
+    /// Dove si trova il palmo di una creatura.
+    fn palm(&self, f: &Figure) -> Option<Vec3> {
+        let &(l, c) = self.clips.get(&f.clip)?;
+        let (l, bone) = (&self.libraries[l], palm(&f.clip)?);
+        let (m, rest) = (*l.pose(&l.clips[c], f.time).get(bone)?, l.unrest.get(bone)?);
+        // L'origine dell'osso a riposo: la matrice inversa di una rotazione è la trasposta.
+        let origin: [f32; 3] =
+            std::array::from_fn(|i| -(0..3).map(|r| rest[r][i] * rest[r][3]).sum::<f32>());
+        let at = Vec3::from(std::array::from_fn(|r| {
+            (0..3).map(|i| m[r][i] * origin[i]).sum::<f32>() + m[r][3]
+        }));
+        let turn = crate::solids::turned(-f.facing[1], f.facing[0]);
+        Some(Vec3::from(f.position) + turn * f.tilt * at * f.scale)
     }
 
     pub fn clip_info(&self) -> HashMap<String, ClipInfo> {
@@ -458,6 +487,13 @@ impl Actors {
         self.shown.clear();
         let (mut bones, mut instances) = (Vec::<[f32; 4]>::new(), Vec::<u8>::new());
         for f in figures {
+            // Chi è in mano a una creatura sta nel suo palmo, tenuto per la vita.
+            let mut f = f.clone();
+            let holder = |h| figures.iter().find(|g| g.id == Some(h));
+            if let Some(at) = f.holder.and_then(holder).and_then(|g| self.studio.palm(g)) {
+                f.position = (at - Vec3::Y * WAIST * f.scale).into();
+            }
+            let f = &f;
             for model in [Some(f.model.as_str()), f.tool].into_iter().flatten() {
                 if !self.skins.contains_key(model) {
                     let skin = self.load(device, queue, textures, model);

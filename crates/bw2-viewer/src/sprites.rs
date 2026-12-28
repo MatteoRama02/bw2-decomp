@@ -35,6 +35,10 @@ fn axes(s: &Sprite, eye: Vec3, right: Vec3) -> (Vec3, Vec3) {
             let d = d.normalize_or(Vec3::Y);
             (d.cross(view).normalize_or(right), d)
         }
+        Facing::Strip(d) => {
+            let d = d.normalize_or(Vec3::X);
+            (d, d.cross(view).normalize_or(Vec3::Y))
+        }
     };
     // Chi segue una direzione non ruota.
     let angle = match s.facing {

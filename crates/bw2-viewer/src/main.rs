@@ -221,7 +221,18 @@ struct Move {
     throw: bool,
     /// Comando della telecamera, invece di prendere qualcosa.
     steer: Option<Gesture>,
+    /// Istanti in cui premere e lasciare.
+    clicks: Vec<[f32; 2]>,
+    /// Punta alla creatura di chi gioca, muovendo la mano a tanti radianti al secondo.
+    pet: Option<f32>,
 }
+
+/// Mezzo secondo per arrivare, uno e mezzo per spostarsi, mezzo da fermi.
+const PRESS: f32 = 0.5;
+const CARRY: f32 = 1.5;
+const RELEASE: f32 = 2.5;
+/// Chi lancia dà un colpo più rapido.
+const FLICK: f32 = 0.6;
 
 /// Quanti punti trascinare (o scatti di rotellina), e in quanti secondi.
 #[derive(Clone, Copy)]
@@ -238,6 +249,8 @@ struct Gesture {
 /// La telecamera si muove premendo su un punto e trascinando di tanti punti dello schermo:
 /// `40:p967,1521>-300,0/2` sposta il terreno per due secondi, `r` gira attorno, `z` usa la
 /// rotellina per il primo dei due numeri. Con `@` il punto è sullo schermo, da -1 a 1.
+/// `40:d967,1521` è un doppio clic, `40:m` un clic sulla propria creatura e `40:m0.3/2` la
+/// strofina per due secondi a 0,3 radianti al secondo: piano è una carezza, forte uno schiaffo.
 fn moves(text: &str) -> Result<Vec<Move>> {
     let point = |t: &str| -> Result<[f32; 2]> {
         let (x, z) = t.split_once(',').ok_or("punto senza virgola")?;
@@ -245,6 +258,34 @@ fn moves(text: &str) -> Result<Vec<Move>> {
     };
     let one = |t: &str| {
         let (at, path) = t.split_once(':').ok_or("mossa senza istante")?;
+        const TAP: [f32; 2] = [PRESS, PRESS + 0.1];
+        let plain = Move {
+            at: at.parse()?,
+            from: [0.0; 2],
+            to: [0.0; 2],
+            seek: false,
+            throw: false,
+            steer: None,
+            clicks: vec![TAP],
+            pet: None,
+        };
+        if let Some(rest) = path.strip_prefix('m') {
+            let (speed, seconds) = rest.split_once('/').unwrap_or(("0", "0.1"));
+            return Ok(Move {
+                pet: Some(speed.parse()?),
+                clicks: vec![[PRESS, PRESS + seconds.parse::<f32>()?]],
+                ..plain
+            });
+        }
+        if let Some(at) = path.strip_prefix('d') {
+            let from = point(at)?;
+            return Ok(Move {
+                from,
+                to: from,
+                clicks: vec![TAP, TAP.map(|t| t + 0.25)],
+                ..plain
+            });
+        }
         if let Some(kind) = path.chars().next().filter(|c| "prz".contains(*c)) {
             let (from, rest) = path[1..].split_once('>').ok_or("gesto senza misura")?;
             let (by, seconds) = rest.split_once('/').unwrap_or((rest, "1.5"));
@@ -256,22 +297,22 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             };
             let from = from.trim_start_matches('@');
             return Ok(Move {
-                at: at.parse()?,
                 from: point(from)?,
                 to: point(from)?,
-                seek: false,
-                throw: false,
                 steer: Some(steer),
+                clicks: Vec::new(),
+                ..plain
             });
         }
         let (from, to) = path.split_once('>').unwrap_or((path, path));
+        let throw = to.starts_with('>');
         Ok(Move {
-            at: at.parse()?,
             from: point(from.trim_start_matches('~'))?,
             seek: from.starts_with('~'),
             to: point(to.trim_start_matches(['>', '~']))?,
-            throw: to.starts_with('>'),
-            steer: None,
+            throw,
+            clicks: vec![[PRESS, if throw { PRESS + FLICK } else { RELEASE }]],
+            ..plain
         })
     };
     text.split_whitespace().map(one).collect()
@@ -285,12 +326,6 @@ fn rehearse(
     seconds: f32,
     output: &str,
 ) -> Result<()> {
-    // Mezzo secondo per arrivare, uno e mezzo per spostarsi, mezzo da fermi.
-    const PRESS: f32 = 0.5;
-    const CARRY: f32 = 1.5;
-    const RELEASE: f32 = 2.5;
-    // Chi lancia dà un colpo più rapido.
-    const FLICK: f32 = 0.6;
     const DT: f32 = 1.0 / 60.0;
     const ASPECT: f32 = 16.0 / 9.0;
     let ground = scene.ground.clone();
@@ -334,6 +369,13 @@ fn rehearse(
             }
             turn.from = found;
         }
+        let pet = turn.pet.and_then(|_| {
+            let world = show.world();
+            world.things().get(&world.pet()?).map(|t| t.position)
+        });
+        if let Some([x, _, z]) = pet {
+            (turn.from, turn.to) = ([x, z], [x, z]);
+        }
         if !filmed {
             if !steers {
                 free = watch(&turn);
@@ -354,7 +396,15 @@ fn rehearse(
             );
         }
         let t = ((now - turn.at - PRESS) / if turn.throw { FLICK } else { CARRY }).clamp(0.0, 1.0);
-        let aim = spot(turn.from).lerp(spot(turn.to), t);
+        let mut aim = spot(turn.from).lerp(spot(turn.to), t);
+        if let (Some(speed), Some(_)) = (turn.pet, pet) {
+            // A metà del corpo, avanti e indietro per lo schermo.
+            const WIDE: f32 = 0.03;
+            let k = (now - turn.at - PRESS).max(0.0) * speed / WIDE;
+            let aside = ((k + 1.0).rem_euclid(4.0) - 2.0).abs() - 1.0;
+            let far = aim.distance(free.eye);
+            aim += glam::Vec3::Y * 2.0 + free.right() * aside * WIDE * far;
+        }
         let eye = if show.holds_camera() {
             frame.0.eye
         } else {
@@ -421,14 +471,16 @@ fn rehearse(
         hand.advance(DT, ray, &land, &mut frame.1.figures, world, &bounds);
         for m in moves.iter().filter(|m| m.steer.is_none()) {
             let passes = |t: f32| now < m.at + t && now + DT >= m.at + t;
-            if passes(PRESS) {
+            if m.clicks.iter().any(|c| passes(c[0])) {
                 let held = hand.grab(&frame.1.figures, Some(show.world()), &bounds);
                 println!(
                     "{now:6.1}  premuto: {}",
                     if held { "preso" } else { "clic" }
                 );
-            } else if passes(if m.throw { PRESS + FLICK } else { RELEASE }) {
+            } else if m.clicks.iter().any(|c| passes(c[1])) {
                 hand.release(&land);
+                show.world()
+                    .let_go(m.from == m.to && m.pet.is_none_or(|v| v == 0.0));
             }
         }
         hand::exchange(&mut hand, Some(show.world()), &mut stage.renderer);

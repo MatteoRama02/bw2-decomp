@@ -2,11 +2,11 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**, tranne i primi due tutorial: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**, tranne alcuni tutorial e missioni: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 78,8%, funzioni riscritte 14,4%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 79,1%, funzioni riscritte 15,5%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 160 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 172 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano gli eserciti |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -23,13 +23,14 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Modelli `.bwm`, statici e con scheletro | 819 su 822 leggibili |
 | Animazioni `.al` | 37 librerie, 1.204 animazioni, tutte leggibili |
 | Consiglieri `.csk` e `.abn` | Modello, scheletro e 243 animazioni dei due consiglieri, in scena mentre parlano |
-| Creature `.csk` e `.cbn` | Modelli, scheletri e 2.423 animazioni di scimmia, mucca, tigre, lupo, leone e gorilla. Le comandano solo gli script: l'IA non c'è, e mancano pelo e cambi di peso e muscoli |
+| Creature `.csk` e `.cbn` | Modelli, scheletri e 2.423 animazioni di scimmia, mucca, tigre, lupo, leone e gorilla. Le comandano gli script e chi gioca, con il guinzaglio: l'IA non c'è, e mancano pelo e cambi di peso e muscoli |
 | Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, città, mura, campi e rocce; mancano pochi oggetti |
 | Banche di suoni `.lug` | 29 banche, 11.146 campioni, tutti leggibili |
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
 | Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
 | Mano divina | Articolata, con le animazioni originali. Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
 | Tutorial giocabili | I primi due dell'isola 1, «Tutorial raccolta oggetti» e «Tutorial sui cittadini»: pergamene, obiettivi, consigli, tributi e quattro mestieri. Mancano i filmati |
+| Lezione con la creatura | Giocabile sull'isola 3 con scimmia, mucca, lupo e leone: guinzaglio, campo, roccia, premio o punizione. Mancano i filmati |
 | Missioni giocabili | Le tre pergamene d'argento dell'isola 1: «Sasso in giardino», «Cascata dei Nomadi» e «I Nomadi» |
 | Scelta della creatura | Giocabile, dalle presentazioni dei consiglieri alla conferma. Manca il filmato iniziale |
 | Suoni d'ambiente, musica dinamica | Da fare |
@@ -151,6 +152,23 @@ La scena in cui si sceglie la creatura, con i percorsi dei propri file:
 cargo run --release -p bw2-viewer -- Data/landscape/BW2/Land1.ter --play Scripts/BW2/Land1.chl Land1CreatureSelectionNew
 ```
 
+### Guinzaglio, premi e punizioni
+
+La lezione dell'isola 3 si gioca per intero, con lo script originale:
+
+```sh
+./target/release/bw2-viewer percorso/Land3.ter --play percorso/Land3.chl \
+  MyCreature=@1/1141/1537.5/0.3,Land3Globals,Land3CreatureTutorial
+```
+
+`MyCreature=@SPECIE/X/Z/CRESCITA` mette nel recinto la creatura che nel gioco arriva dall'isola precedente: 0 scimmia, 1 mucca, 3 lupo, 4 leone. Clicca la pergamena d'oro e segui i consiglieri:
+
+- un clic sulla creatura, o il tasto L, prende il guinzaglio; L lo lascia;
+- con il guinzaglio in mano un clic a terra la fa camminare, uno su un campo la fa mangiare, uno su una persona gliela fa raccogliere, un doppio clic su una roccia o un albero la lega;
+- tenendo premuto su di lei, un movimento lento è una carezza e uno rapido uno schiaffo. Alla fine della lezione è questo a decidere se mangia il cittadino o lo rimette a terra.
+
+`CREATURE_DO_ACTION` indica le azioni con un numero. Sono dedotte da ciò che dicono i consiglieri: 48 mangia dal campo, 264 raccoglie, 49 posa, 9 mangia chi ha in mano, 15 e 159 dorme. Le altre non fanno nulla e restano nell'elenco delle funzioni mancanti. Il secondo valore di `GAME_THING_CLICKED` chiede un doppio clic. Sono scelti a occhio le velocità che distinguono carezza e schiaffo, l'istante in cui la mano afferra, quanto raccolto mangia e l'aspetto del guinzaglio. La creatura non impara ancora nulla da premi e punizioni, il guinzaglio non la trattiene, e scuotere la mano non annulla un ordine.
+
 ## Audio e testi
 
 Le musiche sono file Ogg Vorbis e gli script le chiamano per nome. Un `.lug` contiene campioni WAV interi, a 16 bit oppure MPEG livello 2 per le voci, seguiti da una tabella (652 byte per campione) e dai nomi con cui il gioco li chiama; un nome può avere più varianti.
@@ -193,7 +211,7 @@ Lo stesso si può provare senza finestra: ogni mossa ha un istante, il punto in 
   --moves '3:968.6,1508.9 45:967.3,1521.8>975,1552' 50 prova.png
 ```
 
-Una mossa con `>>` lancia invece di posare, e `~` davanti al punto prende la persona più vicina.
+Una mossa con `>>` lancia invece di posare, e `~` davanti al punto prende la persona più vicina. `d` davanti al punto è un doppio clic, `m` un clic sulla propria creatura e `m0.3/2` la strofina per due secondi a 0,3 radianti al secondo.
 
 ## Missioni giocabili
 

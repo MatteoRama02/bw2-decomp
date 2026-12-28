@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 78,7%, funzioni riscritte 13,8%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 78,6%, funzioni riscritte 13,8%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -105,7 +105,9 @@ La semantica viene dai gestori di `ScriptLibraryR.dll`. Come controprova, la pro
 
 Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libreria. Chiude i cicli con contatore; che non ceda il turno è un'ipotesi.
 
-Nomi, argomenti e risultati delle funzioni native vengono dalla documentazione della comunità, [openblack/bw2-modding](https://github.com/openblack/bw2-modding). Il bilancio della pila la conferma in modo indipendente: di 354 funzioni determinabili dagli script ne differiscono tre (15, 46 e 852), corrette in `natives.rs`. Cosa fa ogni funzione non è invece documentato: `bw2-world` lo ricostruisce da come la usano gli script. Curve della telecamera, campo visivo e durata delle battute sono quindi approssimazioni.
+Nomi, argomenti e risultati delle funzioni native vengono dalla documentazione della comunità, [openblack/bw2-modding](https://github.com/openblack/bw2-modding). Il bilancio della pila la conferma in modo indipendente: di 354 funzioni determinabili dagli script ne differiscono tre (15, 46 e 852), corrette in `natives.rs`. Cosa fa ogni funzione non è invece documentato: `bw2-world` lo ricostruisce da come la usano gli script. Curve della telecamera e durata delle battute sono quindi approssimazioni.
+
+Assi e campo visivo sono invece misurati. I file `Data/HandDemo/*.hnd` registrano come si usa la mano, un fotogramma ogni 124 byte: posizione della mano, puntatore sullo schermo, posizione e mira della telecamera. Confrontandoli si vede che il gioco usa assi sinistrorsi (guardando verso z, x sta a destra) e che i 70 gradi normali sono il campo visivo verticale: a telecamera ferma la scala orizzontale misurata sta fra 0,92 e 1,07, contro 1,07 atteso su 4:3 e 1,43 se fossero orizzontali.
 
 ## Archivio e terreni
 

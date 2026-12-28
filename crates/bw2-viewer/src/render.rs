@@ -130,6 +130,8 @@ impl Renderer {
                 primitive: wgpu::PrimitiveState {
                     topology,
                     cull_mode,
+                    // La proiezione specchia x, e con essa il verso dei triangoli.
+                    front_face: wgpu::FrontFace::Cw,
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {

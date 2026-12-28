@@ -10,7 +10,8 @@ pub struct Camera {
     pub fov: f32,
 }
 
-const FOV: f32 = 0.9;
+/// Campo visivo verticale, come nel gioco.
+const FOV: f32 = bw2_world::DEFAULT_LENS * std::f32::consts::PI / 180.0;
 
 impl Camera {
     pub fn overview(size: Vec3) -> Self {
@@ -33,13 +34,12 @@ impl Camera {
             fov: FOV,
         }
     }
-    /// Telecamera di una scena. Il campo visivo del gioco si intende orizzontale su schermo 4:3.
+    /// Telecamera di una scena.
     pub fn from_view(v: bw2_world::View) -> Self {
         let ([x, y, z], [tx, ty, tz]) = (v.eye, v.focus);
-        let half = (v.lens.clamp(1.0, 170.0).to_radians() / 2.0).tan();
         Self {
             roll: v.roll.to_radians(),
-            fov: 2.0 * (half * 0.75).atan(),
+            fov: v.lens.clamp(1.0, 170.0).to_radians(),
             ..Self::from_map([x, y, z, tx, ty, tz])
         }
     }
@@ -48,14 +48,18 @@ impl Camera {
         let (sp, cp) = self.pitch.sin_cos();
         Vec3::new(sy * cp, sp, -cy * cp)
     }
+    /// Il gioco usa assi sinistrorsi: guardando verso z, x sta a destra.
     pub fn right(&self) -> Vec3 {
-        self.forward().cross(Vec3::Y).normalize()
+        Vec3::Y.cross(self.forward()).normalize()
+    }
+    pub fn up(&self) -> Vec3 {
+        self.forward().cross(self.right())
     }
     /// Direzione del raggio che passa per un punto dello schermo, da -1 a 1 con y verso l'alto.
     pub fn ray(&self, [x, y]: [f32; 2], aspect: f32) -> Vec3 {
-        let (forward, right) = (self.forward(), self.right());
+        let (right, up) = (self.right(), self.up());
         let half = (self.fov / 2.0).tan();
-        (forward + right * x * half * aspect + right.cross(forward) * y * half).normalize()
+        (self.forward() + right * x * half * aspect + up * y * half).normalize()
     }
     pub fn turn(&mut self, dx: f32, dy: f32) {
         self.yaw += dx;
@@ -63,6 +67,7 @@ impl Camera {
     }
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         Mat4::perspective_infinite_reverse_rh(self.fov, aspect, 0.5)
+            * Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0))
             * Mat4::from_rotation_z(self.roll)
             * Mat4::look_to_rh(self.eye, self.forward(), Vec3::Y)
     }
@@ -78,6 +83,14 @@ mod tests {
         let p = c.eye + c.ray([0.5, -0.3], 1.6) * 20.0;
         let clip = c.matrix(1.6).project_point3(p);
         assert!((clip.x - 0.5).abs() < 1e-4 && (clip.y + 0.3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn x_is_on_the_right_when_looking_along_z() {
+        let c = Camera::from_map([0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        assert!(c.right().distance(Vec3::X) < 1e-5 && c.up().distance(Vec3::Y) < 1e-5);
+        let on_screen = c.matrix(1.0).project_point3(Vec3::new(1.0, 2.0, 5.0));
+        assert!(on_screen.x > 0.0 && on_screen.y > 0.0);
     }
 
     #[test]

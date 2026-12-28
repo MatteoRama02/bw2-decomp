@@ -133,7 +133,7 @@ impl Stage {
         seconds: impl Fn(&str) -> Option<f32>,
     ) -> Vec<Figure> {
         let (forward, right) = (camera.forward(), camera.right());
-        let up = right.cross(forward);
+        let up = camera.up();
         let half = DEPTH * (camera.fov / 2.0).tan();
         let now = world.motion();
         let mut out = Vec::new();
@@ -177,8 +177,8 @@ impl Stage {
             let eased = shown * shown * (3.0 - 2.0 * shown);
             let x = spot[0] + side * (1.0 - eased) * 1.6;
             let scale = 2.0 * half * SHARE / HEIGHT;
-            // Il modello guarda verso di noi: la sua x va verso la nostra sinistra.
-            let across = right * (x * half + middle[0] * scale);
+            // Il modello guarda verso di noi: la sua x va verso la nostra destra.
+            let across = right * (x * half - middle[0] * scale);
             let at =
                 camera.eye + forward * DEPTH + across + up * (spot[1] * half - middle[1] * scale);
             out.push(Figure {
@@ -190,7 +190,7 @@ impl Stage {
                 scale,
                 id: None,
                 person: false,
-                tilt: Quat::from_mat3(&Mat3::from_cols(-right, up, forward)),
+                tilt: Quat::from_mat3(&Mat3::from_cols(right, up, forward)),
                 virtue: 0.0,
                 rise: 1.0,
                 tool: None,

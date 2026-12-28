@@ -13,9 +13,9 @@ pub(crate) const CHOSEN: u32 = 9;
 const SPECIES: [(&str, f32, f32); 5] = [
     ("bape", 39.2, 1.0),
     ("bcow", 52.1, 1.0),
-    ("btiger", 84.6, 0.65),
-    ("bwolf", 84.1, 0.65),
-    ("blion", 84.6, 0.65),
+    ("btiger", 84.6, 0.7),
+    ("bwolf", 84.1, 0.7),
+    ("blion", 84.6, 0.7),
 ];
 /// La tigre era riservata all'edizione speciale.
 const SPECIAL: u32 = 2;

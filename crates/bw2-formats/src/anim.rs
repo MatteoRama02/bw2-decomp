@@ -203,6 +203,16 @@ impl Clip {
                 .collect(),
         })
     }
+    /// Vero se l'ultimo fotogramma è uguale al primo.
+    pub(crate) fn returns(&self) -> bool {
+        let mut pairs = self.first.iter().zip(self.frame(self.frames - 1));
+        self.frames > 1
+            && pairs.all(|(a, b)| {
+                let dot: f32 = (0..4).map(|i| a.rotation[i] * b.rotation[i]).sum();
+                dot.abs() > 0.9999 && (0..3).all(|i| (a.shift[i] - b.shift[i]).abs() < 0.5)
+            })
+    }
+
     /// Durata di un ciclo in secondi.
     pub fn seconds(&self) -> f32 {
         self.frames as f32 / self.rate

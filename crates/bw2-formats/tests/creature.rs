@@ -120,6 +120,17 @@ fn a_figure_animated_with_other_axes_stands_up() {
 }
 
 #[test]
+fn the_hand_has_two_more_numbers() {
+    let mut hand = skeleton();
+    hand[8..12].copy_from_slice(b"Hand");
+    hand.splice(48..48, [0; 8]);
+    let (hand, same) = (library(&hand).unwrap(), library(&skeleton()).unwrap());
+    assert_eq!((hand.bones.len(), hand.clips.len()), (2, 1));
+    let pose = |l: &bw2_formats::anim::Library| l.pose(&l.clips[0], 0.0);
+    assert_eq!(pose(&hand), pose(&same));
+}
+
+#[test]
 fn broken_files_are_refused() {
     for size in 0..skin().len() {
         assert!(model(&skin()[..size]).is_err(), "{size}");

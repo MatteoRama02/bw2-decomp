@@ -27,7 +27,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Banche di suoni `.lug` | 29 banche, 11.146 campioni, tutti leggibili |
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
 | Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
-| Mano divina | Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
+| Mano divina | Articolata, con le animazioni originali. Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
 | Tutorial giocabili | I primi due dell'isola 1, «Tutorial raccolta oggetti» e «Tutorial sui cittadini»: pergamene, obiettivi, consigli, tributi e quattro mestieri. Mancano i filmati |
 | Missioni giocabili | Le tre pergamene d'argento dell'isola 1: «Sasso in giardino», «Cascata dei Nomadi» e «I Nomadi» |
 | Suoni d'ambiente, musica dinamica | Da fare |
@@ -190,7 +190,7 @@ Gli script chiedono che cosa ha toccato un oggetto lanciato, se un edificio è r
 
 ## Mano divina
 
-Il modello è `m_handposed.bwm`, una posa sola; quello articolato (`bhand.hbn`) non è ancora letto. Chi viene preso usa le animazioni originali `a_p_alive_in_hand_loop`, `a_p_thrown` e `a_p_landing_from_thrown`. Un albero posato con calma si ripianta, in acqua galleggia.
+Il modello è quello articolato del gioco (`bhand.csk`, con le 30 ossa e le 48 animazioni di `bhand.hbn`): indica, si prepara a prendere, stringe, posa, ripianta e lancia. Le pose di presa vanno dalla mano aperta al pugno, e qui la misura dell'oggetto decide quale mostrare. I punti in cui le dita toccano l'oggetto sono scelti a occhio. Le versioni buona e cattiva della pelle non sono ancora usate. Chi viene preso usa le animazioni originali `a_p_alive_in_hand_loop`, `a_p_thrown` e `a_p_landing_from_thrown`. Un albero posato con calma si ripianta, in acqua galleggia.
 
 Gli urti contro edifici e mura usano i triangoli dei modelli; fra oggetti mobili forme semplificate. Un colpo abbastanza forte sradica un albero o travolge una persona. Gravità, rimbalzo, attrito, pesi e forza del lancio sono scelti a occhio. Gli script sanno che cosa la mano indica, tiene o ha cliccato, e possono vietare di prendere un oggetto.
 

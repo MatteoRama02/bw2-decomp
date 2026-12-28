@@ -8,9 +8,11 @@ use crate::{
     solids::turned,
 };
 use bw2_world::{Pick, World};
-use glam::{Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 
-const MODEL: &str = "m_handposed";
+const MODEL: &str = "bhand";
+/// Passaggio da un gesto all'altro, in secondi.
+const CHANGE: f32 = 0.15;
 /// Velocità massima di un lancio.
 const FASTEST: f32 = 50.0;
 /// Più piano di così l'oggetto viene posato, non lanciato.
@@ -19,8 +21,10 @@ const GENTLE: f32 = 5.0;
 const LIFT: f32 = 1.2;
 /// Scala della mano per unità di distanza: occupa sempre la stessa parte di schermo.
 const SIZE: f32 = 0.000_32;
-/// Punto fra le dita, nel modello: il polso è nell'origine.
-const GRIP: Vec3 = Vec3::new(34.0, -240.0, -430.0);
+/// Durata delle pose di presa: non sono movimenti, vanno dalla mano aperta al pugno.
+const GRASP: f32 = 0.33;
+/// Raggio dell'oggetto più grande che la mano può circondare, nelle misure del modello.
+const SPAN: f32 = 260.0;
 
 /// Un colpo più lento di così non sposta ciò che è fermo.
 const KNOCK: f32 = 5.0;
@@ -89,6 +93,14 @@ pub struct Hand {
     velocity: Vec3,
     figure: Option<Figure>,
     clock: f32,
+    /// Gesto in corso, da quando, e quello di prima con l'istante a cui era arrivato.
+    gesture: (&'static str, f32),
+    before: (&'static str, f32),
+    /// Istante mostrato dell'animazione, e punto di presa nel modello.
+    shown: f32,
+    grip: Vec3,
+    /// Gesto che va mostrato fino in fondo, e quando finisce.
+    parting: Option<(&'static str, f32)>,
     pub taken: Vec<Taken>,
 }
 
@@ -119,6 +131,27 @@ pub fn exchange(hand: &mut Hand, world: Option<&mut World>, renderer: &mut Rende
             renderer.take(&taken.0, &taken.1);
             hand.forget(&taken);
         }
+    }
+}
+
+/// Punto fra le dita in ogni gesto, nel modello: le dita vanno verso y, il palmo guarda verso z.
+/// `open` dice quanto è aperta la presa.
+fn grip(clip: &str, open: f32) -> Vec3 {
+    let between = |closed: Vec3, wide: Vec3| closed.lerp(wide, open);
+    match clip {
+        "standard_can_pickup" => Vec3::new(-190.0, -200.0, 60.0),
+        "standard_point" => Vec3::new(50.0, 360.0, 120.0),
+        "standard_hold_above" => {
+            between(Vec3::new(-190.0, -90.0, 170.0), Vec3::new(-80.0, 0.0, 20.0))
+        }
+        "standard_hold_side" => between(
+            Vec3::new(-250.0, -60.0, -90.0),
+            Vec3::new(-150.0, 40.0, 50.0),
+        ),
+        "standard_drop" => Vec3::new(100.0, 50.0, 150.0),
+        "standard_plant" => Vec3::new(-280.0, -30.0, -80.0),
+        "individual_post_throw" => Vec3::new(-150.0, 210.0, 30.0),
+        _ => Vec3::new(74.0, -130.0, 25.0),
     }
 }
 
@@ -187,6 +220,11 @@ impl Hand {
             velocity: Vec3::ZERO,
             figure: None,
             clock: 0.0,
+            gesture: ("standard_wiggle", 0.0),
+            before: ("standard_wiggle", 0.0),
+            shown: 0.0,
+            grip: Vec3::ZERO,
+            parting: None,
             taken: Vec::new(),
         }
     }
@@ -480,6 +518,12 @@ impl Hand {
         };
         let speed = self.velocity.length();
         l.impact = speed;
+        let (clip, seconds) = match l.kind {
+            _ if speed > GENTLE => ("individual_post_throw", 0.5),
+            Kind::Tree => ("standard_plant", 1.1),
+            _ => ("standard_drop", 0.5),
+        };
+        self.parting = Some((clip, self.clock + seconds));
         if speed > GENTLE {
             let arc = Vec3::Y * speed * 0.35;
             l.body
@@ -529,6 +573,7 @@ impl Hand {
         }
         if let Some((eye, direction)) = ray {
             self.point_at(dt, eye, direction, land, figures, bounds);
+            self.gesticulate(dt, world.as_deref());
         }
         if let Some(w) = world.as_deref_mut() {
             w.hand.position = self.point.into();
@@ -541,6 +586,52 @@ impl Hand {
         self.collide(figures, world.as_deref_mut(), bounds);
         self.move_loose(dt, land, figures, world);
         figures.extend(self.figure.clone());
+    }
+
+    /// Sceglie il gesto secondo ciò che la mano sta facendo.
+    fn gesticulate(&mut self, dt: f32, world: Option<&World>) {
+        let pickable = |id| {
+            let thing = world.and_then(|w| w.things().get(&id));
+            thing.is_some_and(|t| t.pickable().is_some())
+        };
+        self.parting = self.parting.filter(|p| p.1 > self.clock);
+        let held = self.held.map(|i| self.loose[i].kind);
+        let clip = match (held, self.parting, self.over) {
+            (Some(Kind::Tree), ..) => "standard_hold_side",
+            (Some(_), ..) => "standard_hold_above",
+            (None, Some((clip, _)), _) => clip,
+            (None, None, Some(target)) if self.thing(target).is_none_or(pickable) => {
+                "standard_can_pickup"
+            }
+            (None, None, Some(_)) => "standard_point",
+            (None, None, None) => "standard_wiggle",
+        };
+        if clip != self.gesture.0 {
+            self.before = (self.gesture.0, self.shown);
+            self.gesture = (clip, self.clock);
+        }
+        let mut time = self.clock - self.gesture.1;
+        let age = time;
+        let Some(f) = &mut self.figure else {
+            return;
+        };
+        let mut open = 0.0;
+        if let Some(l) = self.held.map(|i| &self.loose[i]) {
+            let half = l.body.half;
+            let trunk = if l.kind == Kind::Tree { TRUNK } else { 1.0 };
+            open = (half.x.max(half.z) * trunk / (f.scale * SPAN)).clamp(0.0, 1.0);
+            time = (1.0 - open) * GRASP;
+        }
+        self.grip += (grip(clip, open) - self.grip) * (1.0 - (-20.0 * dt).exp());
+        let turn = turned(-f.facing[1], f.facing[0]);
+        f.position = (Vec3::from(f.position) - turn * f.tilt * self.grip * f.scale).into();
+        f.clip = format!("a_hand_n_{clip}");
+        f.time = time;
+        f.fading = (age < CHANGE).then(|| {
+            let (clip, time) = self.before;
+            (format!("a_hand_n_{clip}"), time, 1.0 - age / CHANGE)
+        });
+        self.shown = time;
     }
 
     fn point_at(
@@ -581,23 +672,30 @@ impl Hand {
             let to = self.point + Vec3::Y * (reach + LIFT);
             l.body.position += (to - l.body.position) * (1.0 - (-14.0 * dt).exp());
             // Gli alberi si tengono per il tronco, il resto dall'alto.
-            let grip = if l.kind == Kind::Tree { -0.6 } else { 0.8 };
+            let grip = match l.kind {
+                Kind::Tree => -0.6,
+                Kind::Rock => 1.0,
+                _ => 0.8,
+            };
             at = l.body.position + Vec3::Y * l.body.half.y * grip;
         }
         let scale = eye.distance(at) * SIZE;
+        // Dita in avanti e palmo in giù.
+        let flat = Quat::from_mat3(&Mat3::from_cols(Vec3::NEG_X, Vec3::NEG_Z, Vec3::NEG_Y));
         let away = Vec3::new(direction.x, 0.0, direction.z).normalize_or(Vec3::NEG_Z);
         self.figure = Some(Figure {
             model: MODEL.to_owned(),
             clip: String::new(),
             time: 0.0,
-            position: (at - turned(-away.z, away.x) * GRIP * scale).into(),
+            position: at.into(),
             facing: [away.x, away.z],
             scale,
             id: None,
             person: false,
-            tilt: Quat::IDENTITY,
+            tilt: flat,
             rise: 1.0,
             tool: None,
+            fading: None,
         });
     }
 
@@ -691,6 +789,7 @@ impl Hand {
                         tilt: Quat::IDENTITY,
                         rise: 1.0,
                         tool: None,
+                        fading: None,
                     });
                     let last = figures.len() - 1;
                     &mut figures[last]
@@ -820,6 +919,26 @@ mod tests {
     }
 
     #[test]
+    fn the_hand_shows_what_it_is_doing() {
+        let mut hand = hand("m_rock_test");
+        let clip = |hand: &mut Hand, to, dt| {
+            let figures = step(hand, to, dt);
+            let hand = figures.last().unwrap();
+            (hand.clip.replace("a_hand_n_", ""), hand.time)
+        };
+        assert_eq!(clip(&mut hand, Vec3::Y, 0.5).0, "standard_can_pickup");
+        assert!(hand.grab(&[], None, NONE));
+        // Le pose di presa stanno ferme: contano solo le misure dell'oggetto.
+        let first = clip(&mut hand, Vec3::ZERO, 0.5);
+        assert_eq!(first.0, "standard_hold_above");
+        assert!((0.0..=GRASP).contains(&first.1));
+        assert_eq!(clip(&mut hand, Vec3::ZERO, 0.5).0, first.0);
+        on_land(|l| hand.release(l));
+        assert_eq!(clip(&mut hand, Vec3::X * 30.0, 0.02).0, "standard_drop");
+        assert_eq!(clip(&mut hand, Vec3::X * 30.0, 1.0).0, "standard_wiggle");
+    }
+
+    #[test]
     fn a_person_is_thrown_lands_and_goes_back_to_the_scripts() {
         use bw2_script::vm::{Host, Stack, Value};
         let mut world = World::new([0.0; 3], [1.0; 3]);
@@ -843,6 +962,7 @@ mod tests {
                 tilt: Quat::IDENTITY,
                 rise: 1.0,
                 tool: None,
+                fading: None,
             }]
         };
         let mut hand = Hand::new(&[]);

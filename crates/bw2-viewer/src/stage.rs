@@ -178,6 +178,7 @@ impl Stage {
                 tilt: Quat::from_mat3(&Mat3::from_cols(-right, up, forward)),
                 rise: 1.0,
                 tool: None,
+                fading: None,
             });
         }
         out

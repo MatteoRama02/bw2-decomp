@@ -39,6 +39,8 @@ pub struct Figure {
     pub rise: f32,
     /// Modello da tenere in mano.
     pub tool: Option<&'static str>,
+    /// Animazione che sta finendo: nome, istante e quanto conta ancora, da 0 a 1.
+    pub fading: Option<(String, f32, f32)>,
 }
 
 /// Osso `Weapon` nello scheletro delle persone, che ha 45 ossa.
@@ -85,8 +87,17 @@ impl Studio {
             }
             libraries.push(library);
         }
+        let mut skeletons = Vec::new();
         for e in index.values().filter(|e| e.name.ends_with(".abn")) {
-            let library = creature::library(&archive.read(e)?)?;
+            skeletons.push(archive.read(e)?);
+        }
+        // La mano sta fuori dall'archivio.
+        match fs::read(data.join("ctr/bhand.hbn")) {
+            Ok(b) => skeletons.push(b),
+            Err(e) => eprintln!("animazioni della mano non caricate: {e}"),
+        }
+        for b in skeletons {
+            let library = creature::library(&b)?;
             for (i, c) in library.clips.iter().enumerate() {
                 clips.entry(c.name.clone()).or_insert((libraries.len(), i));
             }
@@ -405,14 +416,21 @@ impl Actors {
                 continue;
             }
             let base = bones.len() as u32;
-            let clip = self.studio.clips.get(&f.clip);
-            let pose = clip
-                .map(|&(l, c)| (&self.studio.libraries[l], c))
-                .filter(|(l, _)| l.bones.len() == skin.bones)
-                .map_or_else(
-                    || vec![IDENTITY; skin.bones],
-                    |(l, c)| l.pose(&l.clips[c], f.time),
-                );
+            let pose = |clip: &str, time| {
+                let &(l, c) = self.studio.clips.get(clip)?;
+                let l = &self.studio.libraries[l];
+                (l.bones.len() == skin.bones).then(|| l.pose(&l.clips[c], time))
+            };
+            let mut now = pose(&f.clip, f.time).unwrap_or_else(|| vec![IDENTITY; skin.bones]);
+            let fading = f.fading.as_ref();
+            if let Some((old, k)) = fading.and_then(|(c, t, k)| Some((pose(c, *t)?, *k))) {
+                // Per un passaggio così breve basta mescolare le matrici.
+                let new = now.as_flattened_mut().as_flattened_mut();
+                for (a, b) in new.iter_mut().zip(old.as_flattened().as_flattened()) {
+                    *a += (b - *a) * k;
+                }
+            }
+            let pose = now;
             let tilt = Mat3::from_quat(f.tilt);
             let tool = f.tool.filter(|_| skin.bones == PERSON_BONES);
             let tool = tool.and_then(|t| {

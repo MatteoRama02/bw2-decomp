@@ -167,9 +167,15 @@ pub fn model(bytes: &[u8]) -> Result<Model, Error> {
     })
 }
 
-/// Legge un file `.abn`: lo scheletro a riposo e tutti i movimenti.
+/// Legge un file `.abn` o `.hbn`: lo scheletro a riposo e tutti i movimenti.
 pub fn library(bytes: &[u8]) -> Result<Library, Error> {
-    let mut r = Reader::new(bytes, START + 8)?;
+    // Nella mano (`.hbn`) ci sono due numeri in più.
+    let extra = if bytes.get(8..12) == Some(b"Hand") {
+        8
+    } else {
+        0
+    };
+    let mut r = Reader::new(bytes, START + 8 + extra)?;
     let count = r.u()?;
     r.u()?;
     // L'ordine delle ossa, poi padri, primi figli e fratelli.
@@ -196,7 +202,10 @@ pub fn library(bytes: &[u8]) -> Result<Library, Error> {
     let head = [0xEC, 0x0F, 0, 0, 9, 0, 0, 0];
     while let Some(next) = bytes[r.at..].windows(8).position(|w| w == head) {
         let start = r.at + next;
-        clips.push(Clip::read(bytes, start, count)?);
+        let mut clip = Clip::read(bytes, start, count)?;
+        // Qui nessuna animazione è segnata come ciclo: lo è se finisce com'era cominciata.
+        clip.cyclic = clip.returns();
+        clips.push(clip);
         r.at = start + head.len();
     }
     let mut library = Library {

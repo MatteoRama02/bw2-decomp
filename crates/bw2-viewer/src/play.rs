@@ -249,6 +249,7 @@ impl Show {
                 tilt,
                 rise: t.rise(),
                 tool: t.tool,
+                fading: None,
             };
             if t.copies.is_empty() {
                 return Some(vec![figure]);

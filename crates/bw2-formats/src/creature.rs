@@ -1,10 +1,11 @@
-//! Personaggi con scheletro proprio: i due consiglieri (`.csk` la forma, `.abn` i movimenti).
+//! Personaggi con scheletro proprio: i due consiglieri, la mano e le creature. La forma sta in
+//! un file `.csk`, i movimenti in un file `.abn`, `.hbn` o `.cbn`.
 //!
 //! La forma è divisa in strisce di triangoli. Ogni gruppo di strisce usa al massimo 27 ossa,
 //! elencate prima del gruppo; i vertici le indicano con la posizione nell'elenco per tre.
 
 use crate::{
-    anim::{Bone, Clip, Library, Matrix, STILL},
+    anim::{Bone, Clip, Library, Matrix},
     fixed_name,
     model::{Material, Mesh, Model, Part, Vertex, Weights},
     u32_at, Error,
@@ -169,19 +170,16 @@ pub fn model(bytes: &[u8]) -> Result<Model, Error> {
 
 /// Legge un file `.abn` o `.hbn`: lo scheletro a riposo e tutti i movimenti.
 pub fn library(bytes: &[u8]) -> Result<Library, Error> {
-    // Nella mano (`.hbn`) ci sono due numeri in più.
-    let extra = if bytes.get(8..12) == Some(b"Hand") {
-        8
-    } else {
-        0
-    };
+    // La mano e le creature hanno due numeri in più dei consiglieri.
+    let advisor = bytes.get(8..16) == Some(b"helpdude");
+    let extra = if advisor { 0 } else { 8 };
     let mut r = Reader::new(bytes, START + 8 + extra)?;
     let count = r.u()?;
     r.u()?;
     // L'ordine delle ossa, poi padri, primi figli e fratelli.
     r.take(count.saturating_mul(4))?;
     let parents = r.items(count, 4)?;
-    let bones = parents
+    let bones: Vec<Bone> = parents
         .enumerate()
         .map(|(i, b)| Bone {
             name: String::new(),
@@ -198,43 +196,20 @@ pub fn library(bytes: &[u8]) -> Result<Library, Error> {
         .items(count, FRAME)?
         .map(|b| std::array::from_fn(|i| std::array::from_fn(|k| float(b, k * 3 + i))))
         .collect();
+    let root = bones.iter().position(|b| b.parent.is_none()).unwrap_or(0);
     let mut clips = Vec::new();
     let head = [0xEC, 0x0F, 0, 0, 9, 0, 0, 0];
     while let Some(next) = bytes[r.at..].windows(8).position(|w| w == head) {
         let start = r.at + next;
         let mut clip = Clip::read(bytes, start, count)?;
         // Qui nessuna animazione è segnata come ciclo: lo è se finisce com'era cominciata.
-        clip.cyclic = clip.returns();
+        clip.close(root);
         clips.push(clip);
         r.at = start + head.len();
     }
-    let mut library = Library {
+    Ok(Library {
         bones,
         clips,
         unrest,
-        upright: STILL,
-    };
-    // Ogni personaggio è animato con assi suoi, per di più riflessi. All'inizio di un movimento
-    // la figura è quasi dritta: gli assi giusti sono quelli più vicini alla posa a riposo.
-    let start = library.clips.first().map(|c| library.pose(c, 0.0));
-    if let Some(root) = start.as_ref().and_then(|p| p.first()) {
-        library.upright = nearest_axes(root);
-    }
-    Ok(library)
-}
-
-/// Lo scambio di assi più vicino all'inversa di una rotazione.
-fn nearest_axes(m: &Matrix) -> Matrix {
-    let mut out = [[0.0; 4]; 3];
-    let (mut rows, mut columns) = ([false; 3], [false; 3]);
-    for _ in 0..3 {
-        let free = (0..9).map(|i| (i / 3, i % 3));
-        let free = free.filter(|&(r, c)| !rows[r] && !columns[c]);
-        let best = free.max_by(|a, b| m[a.0][a.1].abs().total_cmp(&m[b.0][b.1].abs()));
-        if let Some((r, c)) = best {
-            (rows[r], columns[c]) = (true, true);
-            out[c][r] = 1.0_f32.copysign(m[r][c]);
-        }
-    }
-    out
+    })
 }

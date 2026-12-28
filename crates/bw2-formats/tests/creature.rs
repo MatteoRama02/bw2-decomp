@@ -1,6 +1,9 @@
 //! File inventati, con la stessa forma di quelli dei consiglieri.
 
-use bw2_formats::creature::{library, model};
+use bw2_formats::{
+    anim::{Library, IDENTITY},
+    creature::{library, model},
+};
 
 #[derive(Default)]
 struct Bytes(Vec<u8>);
@@ -8,7 +11,7 @@ struct Bytes(Vec<u8>);
 impl Bytes {
     fn signed() -> Self {
         let mut b = Self::default();
-        b.name("LiOnHeAdCreature", 40);
+        b.name("LiOnHeAdhelpdude", 40);
         b
     }
     fn u(&mut self, values: &[u32]) {
@@ -74,9 +77,10 @@ fn strips_become_triangles_with_their_own_bones() {
     assert_eq!(u, [0.0, 0.5, 1.0, 0.5]);
 }
 
-/// Due ossa: la radice è animata con x in alto, e il figlio sta a un metro da lei.
-fn skeleton() -> Vec<u8> {
-    let turned = [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+/// Due ossa: a riposo la radice ha y e z scambiate, e il figlio sta a un metro da lei.
+/// In due fotogrammi la radice avanza di `advance`.
+fn skeleton(advance: f32) -> Vec<u8> {
+    let turned = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0];
     let still = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     let mut b = Bytes::signed();
     b.u(&[0, 0, 2, 0, 0, 1, u32::MAX, 0]);
@@ -85,8 +89,8 @@ fn skeleton() -> Vec<u8> {
         (turned, [0.0; 3]),
         (still, [1.0, 0.0, 0.0]),
         (turned, [0.0; 3]),
-        (turned, [0.0, 1.0, 0.0]),
-        // Le inverse: x e y scambiate, e il figlio torna all'origine.
+        (turned, [1.0, 0.0, 0.0]),
+        // Le inverse: y e z scambiate, e il figlio torna all'origine.
         (turned, [0.0; 3]),
         (turned, [-1.0, 0.0, 0.0]),
     ] {
@@ -96,38 +100,49 @@ fn skeleton() -> Vec<u8> {
     let start = b.0.len();
     b.u(&[4076, 9]);
     b.name("obj/a_prova.lhqa", 64);
-    b.u(&[3, 0, 0, 0, 0, 0, 2, 1]);
+    b.u(&[3, 0, 0, 0, 0, 0, 2, 2]);
     b.f(&[30.0, 0.0, 0.0]);
     b.0.resize(start + 144, 0);
-    // Blocco facoltativo vuoto, nessun osso in movimento oltre il primo fotogramma.
-    b.0.resize(b.0.len() + 16 + 64, 0);
+    // Blocco facoltativo vuoto, poi le ossa in movimento: solo la radice si sposta.
+    b.0.resize(b.0.len() + 16, 0);
+    b.u(&[0, 1, 0, 0, 0, 0, 1, 0, 0, 0]);
+    b.f(&[0.0, 0.0, advance, 0.0, 0.0, 0.0]);
     b.f(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
     b.f(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    b.short(&[0, 0, 32767]);
     b.0
 }
 
 #[test]
-fn a_figure_animated_with_other_axes_stands_up() {
-    let l = library(&skeleton()).unwrap();
+fn a_figure_with_mirrored_bones_stands_up() {
+    let l = library(&skeleton(0.0)).unwrap();
     assert_eq!((l.bones[0].parent, l.bones[1].parent), (None, Some(0)));
     assert_eq!(l.clips[0].name, "a_prova");
-    let still = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ];
-    assert_eq!(l.pose(&l.clips[0], 0.0), [still, still]);
+    assert_eq!(l.pose(&l.clips[0], 0.0), [IDENTITY; 2]);
 }
 
 #[test]
-fn the_hand_has_two_more_numbers() {
-    let mut hand = skeleton();
-    hand[8..12].copy_from_slice(b"Hand");
-    hand.splice(48..48, [0; 8]);
-    let (hand, same) = (library(&hand).unwrap(), library(&skeleton()).unwrap());
-    assert_eq!((hand.bones.len(), hand.clips.len()), (2, 1));
-    let pose = |l: &bw2_formats::anim::Library| l.pose(&l.clips[0], 0.0);
-    assert_eq!(pose(&hand), pose(&same));
+fn a_walk_stays_in_place_and_tells_how_far_it_goes() {
+    let l = library(&skeleton(-3.0)).unwrap();
+    let c = &l.clips[0];
+    assert!(c.cyclic);
+    assert!((c.distance - 3.0).abs() < 1e-3, "{}", c.distance);
+    let end = l.pose(c, 1.0 / c.rate);
+    assert!(end[1][2][3].abs() < 1e-3, "{end:?}");
+}
+
+#[test]
+fn hand_and_creatures_have_two_more_numbers() {
+    let same = library(&skeleton(0.0)).unwrap();
+    let pose = |l: &Library| l.pose(&l.clips[0], 0.0);
+    for kind in [b"Hand\0\0\0\0", b"Creature"] {
+        let mut b = skeleton(0.0);
+        b[8..16].copy_from_slice(kind);
+        b.splice(48..48, [0; 8]);
+        let l = library(&b).unwrap();
+        assert_eq!((l.bones.len(), l.clips.len()), (2, 1));
+        assert_eq!(pose(&l), pose(&same));
+    }
 }
 
 #[test]
@@ -135,7 +150,7 @@ fn broken_files_are_refused() {
     for size in 0..skin().len() {
         assert!(model(&skin()[..size]).is_err(), "{size}");
     }
-    let whole = skeleton();
+    let whole = skeleton(0.0);
     for size in 0..whole.len() {
         // Senza la parte finale può mancare l'animazione, ma niente deve rompersi.
         if let Ok(l) = library(&whole[..size]) {

@@ -309,8 +309,12 @@ fn rehearse(
         }
         let t = ((now - turn.at - PRESS) / if turn.throw { FLICK } else { CARRY }).clamp(0.0, 1.0);
         let aim = spot(turn.from).lerp(spot(turn.to), t);
-        let eye = free.eye;
-        let ray = (!show.holds_camera()).then(|| (eye, (aim - eye).normalize()));
+        let eye = if show.holds_camera() {
+            frame.0.eye
+        } else {
+            free.eye
+        };
+        let ray = show.lends_hand().then(|| (eye, (aim - eye).normalize()));
         let bounds = |m: &str| stage.renderer.bounds(m);
         let world = Some(show.world());
         hand.advance(DT, ray, &land, &mut frame.1.figures, world, &bounds);

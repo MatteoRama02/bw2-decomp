@@ -42,9 +42,12 @@ fn shade(c: vec3<f32>, normal: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
 // Righe delle matrici delle ossa, tre per osso, di tutte le figure visibili.
 @group(2) @binding(0) var<storage, read> bones: array<vec4<f32>>;
 
+struct ActorOut { @builtin(position) clip: vec4<f32>, @location(0) world: vec3<f32>,
+                  @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mood: f32 };
+
 @vertex fn actor_vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) uv: vec2<f32>,
                     @location(3) place: vec4<f32>, @location(4) turn: vec2<f32>,
-                    @location(5) index: vec4<u32>, @location(6) weight: vec4<f32>, @location(7) base: u32) -> ObjectOut {
+                    @location(5) index: vec4<u32>, @location(6) weight: vec4<f32>, @location(7) base: u32, @location(8) mood: f32) -> ActorOut {
     var x = vec4(0.0); var y = vec4(0.0); var z = vec4(0.0);
     for (var i = 0u; i < 4u; i++) {
         let b = base + index[i] * 3u;
@@ -52,5 +55,16 @@ fn shade(c: vec3<f32>, normal: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
     }
     let q = vec4(p, 1.0);
     let m = vec4(n, 0.0);
-    return placed(vec3(dot(x, q), dot(y, q), dot(z, q)), vec3(dot(x, m), dot(y, m), dot(z, m)), uv, place, turn);
+    let o = placed(vec3(dot(x, q), dot(y, q), dot(z, q)), vec3(dot(x, m), dot(y, m), dot(z, m)), uv, place, turn);
+    return ActorOut(o.clip, o.world, o.normal, o.uv, mood);
+}
+
+// Pelle di una creatura che sta diventando buona o cattiva.
+@group(3) @binding(0) var mood_image: texture_2d<f32>;
+@group(3) @binding(1) var mood_sampler: sampler;
+@fragment fn mood_fs(i: ActorOut) -> @location(0) vec4<f32> {
+    let base = textureSample(image, image_sampler, i.uv);
+    let mood = textureSample(mood_image, mood_sampler, i.uv).rgb;
+    if (base.a < 0.4) { discard; }
+    return shade(mix(base.rgb, mood, i.mood), i.normal, i.world);
 }

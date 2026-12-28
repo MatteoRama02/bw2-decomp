@@ -167,7 +167,13 @@ fn villager_walks_then_plays_an_animation() {
     assert!(played(&mut w));
 
     // Il nome vuoto è l'unico testo senza un programma: basta a provare la durata.
-    w.clips.insert(String::new(), ClipInfo { seconds: 2.0 });
+    w.clips.insert(
+        String::new(),
+        ClipInfo {
+            seconds: 2.0,
+            distance: 0.0,
+        },
+    );
     for (loops, after_three_seconds) in [(1.0, true), (2.0, false), (-1.0, true)] {
         s.push(Value::int(0));
         s.push(man);
@@ -751,4 +757,109 @@ fn advisors_enter_point_act_and_leave() {
     assert!(!w.advisors.both[0].on_stage && w.advisors.both[0].aim.is_none());
     named(&mut w, "END_DIALOGUE", &[]);
     assert!(!w.advisors.both[1].on_stage);
+}
+
+const CREATE: u32 = 151;
+const PLAY_NUMBERED: u32 = 537;
+const DONE: u32 = 714;
+const CHANGE: u32 = 813;
+
+fn integers(w: &mut World, id: u32, whole: &[i32], rest: &[f32]) -> Stack {
+    let mut s = Stack::default();
+    whole.iter().for_each(|&a| s.push(Value::int(a)));
+    rest.iter().for_each(|&a| s.push(Value::float(a)));
+    w.call(id, &mut s);
+    s
+}
+
+/// Una mucca che cammina di un metro del modello al secondo e saluta per due secondi.
+fn with_cow() -> (World, i32) {
+    let mut w = world();
+    w.moves = vec!["n_cs_wave".into(), "n_cs_absent".into()];
+    for (name, seconds, distance) in [("n_move_walk", 1.0, 26.05), ("n_cs_wave", 2.0, 0.0)] {
+        let clip = ClipInfo { seconds, distance };
+        w.clips.insert(format!("bcow/{name}"), clip);
+    }
+    let id = integers(&mut w, CREATE, &[45, 1], &[0.0, 0.0, 0.0]).pop();
+    (w, id.bits as i32)
+}
+
+#[test]
+fn creatures_act_by_number_and_scripts_wait_for_them() {
+    let (mut w, cow) = with_cow();
+    let done = |w: &mut World| integers(w, DONE, &[cow], &[]).pop() == Value::bool(true);
+    integers(&mut w, PLAY_NUMBERED, &[0, cow], &[1.0, -1.0]);
+    assert_eq!(
+        w.things()[&(cow as u32)].animation(),
+        Some(("bcow/n_cs_wave", 0.0))
+    );
+    assert!(!done(&mut w));
+    w.advance(2.1);
+    assert!(done(&mut w));
+    // Un'animazione che questa specie non ha non deve bloccare la scena.
+    for number in [1, 99] {
+        integers(&mut w, PLAY_NUMBERED, &[number, cow], &[1.0, -1.0]);
+        assert!(done(&mut w));
+    }
+}
+
+#[test]
+fn creatures_grow_and_walk_faster_when_bigger() {
+    let (mut w, cow) = with_cow();
+    let look = |w: &World| {
+        let t = &w.things()[&(cow as u32)];
+        (t.scale() * 52.1, t.speed())
+    };
+    let (height, speed) = look(&w);
+    assert!((height - 4.05).abs() < 1e-3 && (speed - 4.05 / 2.0).abs() < 1e-3);
+    integers(&mut w, CHANGE, &[cow, 3], &[1.0, 4.0]);
+    w.advance(2.0);
+    assert!((look(&w).0 - 7.8).abs() < 1e-3);
+    w.advance(2.0);
+    let (height, speed) = look(&w);
+    assert!((height - 11.55).abs() < 1e-3 && (speed - 11.55 / 2.0).abs() < 1e-3);
+    integers(&mut w, CHANGE, &[cow, 0], &[-1.0, 0.0]);
+    let beast = w.things()[&(cow as u32)].creature.as_ref();
+    assert_eq!(beast.map(|c| c.virtue()), Some(-1.0));
+}
+
+#[test]
+fn creatures_turn_slowly_unless_told_to_snap() {
+    let (mut w, cow) = with_cow();
+    let facing = |w: &World| w.things()[&(cow as u32)].facing;
+    let start = facing(&w);
+    integers(&mut w, 158, &[cow], &[10.0, 0.0, 0.0]);
+    assert_eq!(facing(&w), start);
+    w.advance(0.2);
+    assert!(facing(&w)[0] > 0.1 && facing(&w)[0] < 0.9);
+    w.advance(1.0);
+    assert_eq!(facing(&w), [1.0, 0.0]);
+    integers(&mut w, 892, &[cow], &[-10.0, 0.0, 0.0]);
+    assert_eq!(facing(&w), [-1.0, 0.0]);
+}
+
+#[test]
+fn the_chosen_creature_comes_back() {
+    let (mut w, cow) = with_cow();
+    let mut s = Stack::default();
+    s.push(Value::float(0.0));
+    s.push(Value::int(cow));
+    w.call(205, &mut s);
+    assert_eq!(call(&mut w, 308, &[0.0]).pop().bits, cow as u32);
+    assert_eq!(call(&mut w, 308, &[1.0]).pop().bits, 0);
+    // Il sottotipo 9 è la specie di chi gioca.
+    let other = integers(&mut w, CREATE, &[12, 9], &[0.0; 3]).pop().bits;
+    assert_eq!(w.things()[&other].sub_kind, 1);
+}
+
+#[test]
+fn a_shared_camera_leaves_the_hand_free() {
+    let mut w = world();
+    assert_eq!(call(&mut w, 847, &[]).pop(), Value::bool(true));
+    assert!(w.camera_taken && w.camera_shared);
+    assert_eq!(call(&mut w, 154, &[]).pop(), Value::bool(false));
+    call(&mut w, 848, &[]);
+    assert!(!w.camera_taken && !w.camera_shared);
+    call(&mut w, 154, &[]);
+    assert!(w.camera_taken && !w.camera_shared);
 }

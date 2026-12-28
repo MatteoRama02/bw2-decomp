@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 78,0%, funzioni riscritte 12,8%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 78,7%, funzioni riscritte 13,8%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,14 +15,15 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 142 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, consiglieri, dialoghi, musica, suoni, effetti e mano) |
-| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano eserciti e creatura |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 153 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano gli eserciti |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
 | Modelli `.bwm`, statici e con scheletro | 819 su 822 leggibili |
 | Animazioni `.al` | 37 librerie, 1.204 animazioni, tutte leggibili |
 | Consiglieri `.csk` e `.abn` | Modello, scheletro e 243 animazioni dei due consiglieri, in scena mentre parlano |
+| Creature `.csk` e `.cbn` | Modelli, scheletri e 2.423 animazioni di scimmia, mucca, tigre, lupo, leone e gorilla. Le comandano solo gli script: l'IA non c'è, e mancano pelo e cambi di peso e muscoli |
 | Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, città, mura, campi e rocce; mancano pochi oggetti |
 | Banche di suoni `.lug` | 29 banche, 11.146 campioni, tutti leggibili |
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
@@ -30,6 +31,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Mano divina | Articolata, con le animazioni originali. Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
 | Tutorial giocabili | I primi due dell'isola 1, «Tutorial raccolta oggetti» e «Tutorial sui cittadini»: pergamene, obiettivi, consigli, tributi e quattro mestieri. Mancano i filmati |
 | Missioni giocabili | Le tre pergamene d'argento dell'isola 1: «Sasso in giardino», «Cascata dei Nomadi» e «I Nomadi» |
+| Scelta della creatura | Giocabile, dalle presentazioni dei consiglieri alla conferma. Manca il filmato iniziale |
 | Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica completa, regole di gioco, IA della creatura | Da fare |
 
@@ -131,9 +133,21 @@ La corrispondenza fra i numeri dei personaggi negli script e i modelli è in `ca
 
 ## Consiglieri
 
-Il consigliere buono e il cattivo hanno formati propri. Il `.csk` contiene la figura in due versioni, per schede video diverse, divisa in strisce di triangoli; ogni gruppo di strisce elenca le sue ossa, al massimo 27 nella prima versione, che è quella usata qui. L'immagine contiene mezza figura e l'altra metà la ripete a specchio: le coordinate vanno raddoppiate e ripiegate. L'`.abn` contiene lo scheletro a riposo e le animazioni, nello stesso formato degli `.al`; qui però le trasformazioni sono intere e relative al padre, con assi diversi per ciascun personaggio, che il programma ricava confrontando la prima posa con quella a riposo.
+Il consigliere buono e il cattivo hanno formati propri. Il `.csk` contiene la figura in due versioni, per schede video diverse, divisa in strisce di triangoli; ogni gruppo di strisce elenca le sue ossa, al massimo 27 nella prima versione, che è quella usata qui. L'immagine contiene mezza figura e l'altra metà la ripete a specchio: le coordinate vanno raddoppiate e ripiegate. L'`.abn` contiene lo scheletro a riposo e le animazioni, nello stesso formato degli `.al`; qui però le trasformazioni sono intere e relative al padre, e le ossa sono riflesse rispetto ai fotogrammi: alla radice y e z si scambiano. È lo stesso per la mano e per le creature.
 
 `advspec1.txt` elenca le scene recitate, che gli script chiamano per posizione. Il nome contiene i numeri delle battute, e i testi dicono chi parla. Posizione, misura e gesti generici fuori dalle scene sono scelti a occhio quando lo script non li indica. Le labbra non si muovono con la voce nelle battute semplici.
+
+## Creature
+
+Un `.cbn` è un `.abn` con due numeri in più all'inizio. Nelle camminate la radice avanza davvero: il programma toglie quello spostamento e ne ricava la velocità a cui i piedi non scivolano. `ctrspec29.txt` elenca le animazioni, che gli script chiamano per posizione (`THING_PLAY_ANIM`); non tutte le specie le hanno tutte.
+
+`SET_CREATURE_VARIALBE_OVER_TIME` cambia quattro caratteristiche, riconosciute dalle battute che le accompagnano: 0 l'indole, 1 il peso, 2 la forza, 3 la crescita. Si vedono la crescita e l'indole, che sfuma la pelle verso quella buona o cattiva. L'altezza va da 4,05 a 11,55 metri: sono valori di `GameBalanceCreature.txt`, interpretati così perché tornano con le inquadrature. La statura minore di lupo, leone e tigre e la velocità con cui si girano sono a occhio.
+
+La scena in cui si sceglie la creatura, con i percorsi dei propri file:
+
+```sh
+cargo run --release -p bw2-viewer -- Data/landscape/BW2/Land1.ter --play Scripts/BW2/Land1.chl Land1CreatureSelectionNew
+```
 
 ## Audio e testi
 

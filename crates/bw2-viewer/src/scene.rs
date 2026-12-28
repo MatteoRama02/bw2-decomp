@@ -68,6 +68,8 @@ pub struct Scene {
     pub font: Option<Font>,
     /// Elenco delle scene dei consiglieri, com'è nel gioco.
     pub acts: String,
+    /// Elenco delle animazioni delle creature.
+    pub moves: String,
     /// Effetti visivi e archivio delle loro texture.
     pub effects: Option<Effects>,
     /// Edifici, alberi e campi che gli script possono cercare.
@@ -161,6 +163,7 @@ impl Scene {
             studio: None,
             font: None,
             acts: String::new(),
+            moves: String::new(),
             effects: None,
             fixtures: Vec::new(),
             effect_files: None,
@@ -220,8 +223,10 @@ impl Scene {
             }
             Err(e) => eprintln!("effetti visivi non caricati: {e}"),
         }
-        self.acts = read("advspec1.txt")
-            .map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
+        let list =
+            |name| read(name).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
+        self.acts = list("advspec1.txt");
+        self.moves = list("ctrspec29.txt");
         self.font = match (read("f1.met"), read("f1.fnt")) {
             (Ok(metrics), Ok(drawings)) => Some(Font::parse(&metrics, &drawings)?),
             // Senza il carattere restano voci e testo nel terminale.

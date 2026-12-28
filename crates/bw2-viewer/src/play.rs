@@ -64,6 +64,7 @@ impl Show {
             .map(|(i, l)| (l.name.as_str(), i))
             .collect();
         world.advisors.acts = stage::acts(&scene.acts, |name| names.get(name).copied());
+        world.moves = stage::moves(&scene.moves);
         world.sounds.lengths = library.lengths();
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
@@ -121,6 +122,11 @@ impl Show {
     /// Vero finché la scena decide dove guardare.
     pub fn holds_camera(&self) -> bool {
         self.game.world.camera_taken
+    }
+
+    /// Vero se chi gioca può usare la mano.
+    pub fn lends_hand(&self) -> bool {
+        !self.holds_camera() || self.game.world.camera_shared
     }
 
     pub fn look(&mut self, camera: &Camera) {
@@ -212,12 +218,18 @@ impl Show {
                 _ => cast::look(t.kind, t.sub_kind, id),
             };
             let model = match (&t.mesh, look) {
+                (None, None) if t.creature.is_some() => t.creature.as_ref()?.model,
                 (Some(mesh), _) => mesh.as_str(),
                 (None, Some(look)) => look.model,
                 (None, None) => cast::prop(t.kind, t.sub_kind)?,
             };
             let now = world.motion();
+            let own = t.creature.as_ref().map(|c| c.clip(t.walking().is_some()));
             let (clip, time) = match (t.animation(), t.walking(), look) {
+                (None, walking, None) if own.is_some() => (
+                    own.as_deref().unwrap_or_default(),
+                    walking.unwrap_or(now + id as f32 * 0.37),
+                ),
                 (.., Some(_)) if t.is_dead() => ("a_p_dead1", 0.0),
                 (Some((clip, time)), ..) => (clip, time),
                 (None, Some(time), Some(look)) => {
@@ -247,6 +259,7 @@ impl Show {
                 id: Some(id),
                 person: t.is_person(),
                 tilt,
+                virtue: t.creature.as_ref().map_or(0.0, |c| c.virtue()),
                 rise: t.rise(),
                 tool: t.tool,
                 fading: None,

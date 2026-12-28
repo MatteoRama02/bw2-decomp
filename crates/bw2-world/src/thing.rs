@@ -1,6 +1,6 @@
 //! Oggetti e personaggi creati dagli script.
 
-use crate::{Pick, Placed, Vec3};
+use crate::{Creature, Pick, Placed, Vec3};
 use bw2_script::vm::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -84,9 +84,11 @@ pub(crate) fn numbered_effect(number: u32) -> Option<&'static str> {
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ClipInfo {
     pub seconds: f32,
+    /// Strada percorsa in un ciclo, nelle unità del modello.
+    pub distance: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,7 +126,7 @@ pub struct Effect {
     pub(crate) host: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Thing {
     pub kind: u32,
     pub sub_kind: u32,
@@ -178,6 +180,7 @@ pub struct Thing {
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
     pub(crate) walk: Option<Walk>,
+    pub creature: Option<Creature>,
 }
 
 impl Thing {
@@ -214,6 +217,7 @@ impl Thing {
             properties: BTreeMap::new(),
             act: None,
             walk: None,
+            creature: None,
         }
     }
 
@@ -363,11 +367,16 @@ impl Thing {
 
     /// Velocità di chi cammina, in unità al secondo.
     pub fn speed(&self) -> f32 {
+        let own = self.creature.as_ref().and_then(Creature::speed);
+        if let Some(own) = own.filter(|_| !self.properties.contains_key(&SPEED)) {
+            return own;
+        }
         self.property(SPEED).as_f32() * TURNS
     }
 
     pub fn scale(&self) -> f32 {
-        self.property(SCALE).as_f32()
+        let own = self.creature.as_ref().map_or(1.0, Creature::scale);
+        self.property(SCALE).as_f32() * own
     }
 
     /// Animazione chiesta dallo script, con i secondi già trascorsi.
@@ -381,7 +390,9 @@ impl Thing {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.walk.is_some() || self.act.as_ref().is_some_and(|a| a.loops >= 0.0)
+        self.walk.is_some()
+            || self.act.as_ref().is_some_and(|a| a.loops >= 0.0)
+            || self.creature.as_ref().is_some_and(|c| c.toward.is_some())
     }
 
     pub(crate) fn face(&mut self, to: Vec3) {
@@ -400,6 +411,9 @@ impl Thing {
     ) {
         if let Some(t) = &mut self.fall {
             *t += dt;
+        }
+        if let Some(c) = &mut self.creature {
+            c.advance(dt, &mut self.facing);
         }
         if let Some(a) = &mut self.act {
             a.time += dt * self.anim_speed;

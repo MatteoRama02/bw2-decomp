@@ -67,6 +67,21 @@ pub fn acts(list: &str, find: impl Fn(&str) -> Option<usize>) -> Vec<AdvisorAct>
     names.map(act).collect()
 }
 
+/// Le animazioni elencate in `ctrspec29.txt`: gli script le indicano per posizione. La prima
+/// lettera non serve, e il gruppo è scritto una volta sola: `=move` e `Wwalk` danno
+/// `n_move_walk`.
+pub fn moves(list: &str) -> Vec<String> {
+    let (mut group, mut out) = ("", Vec::new());
+    for line in list.lines().skip(1).map(str::trim) {
+        match (line.strip_prefix('='), line.get(1..)) {
+            (Some(g), _) => group = g,
+            (_, Some(name)) => out.push(format!("n_{group}_{name}").to_lowercase()),
+            _ => {}
+        }
+    }
+    out
+}
+
 fn on_screen([x, y]: [f32; 2]) -> [f32; 2] {
     [(x * 2.0 - 1.0) * ASPECT, 1.0 - y * 2.0]
 }
@@ -176,6 +191,7 @@ impl Stage {
                 id: None,
                 person: false,
                 tilt: Quat::from_mat3(&Mat3::from_cols(-right, up, forward)),
+                virtue: 0.0,
                 rise: 1.0,
                 tool: None,
                 fading: None,
@@ -188,6 +204,13 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creature_moves_are_named_after_their_group() {
+        let list = "29\r\n=move\r\nCstand\r\nWwalk\r\n\r\n=cs\r\nNr_Stand_loop\r\n";
+        let expected = ["n_move_stand", "n_move_walk", "n_cs_r_stand_loop"];
+        assert_eq!(moves(list), expected);
+    }
 
     #[test]
     fn scenes_find_their_lines() {

@@ -39,6 +39,8 @@ pub struct Figure {
     pub rise: f32,
     /// Modello da tenere in mano.
     pub tool: Option<&'static str>,
+    /// Indole di una creatura, da -1 a 1: cambia la pelle.
+    pub virtue: f32,
     /// Animazione che sta finendo: nome, istante e quanto conta ancora, da 0 a 1.
     pub fading: Option<(String, f32, f32)>,
 }
@@ -103,6 +105,28 @@ impl Studio {
             }
             libraries.push(library);
         }
+        // Specie diverse chiamano le animazioni allo stesso modo: qui il nome comincia con il
+        // modello, e `a_lion_n_move_walk` della tigre diventa `btiger/n_move_walk`.
+        for entry in fs::read_dir(data.join("ctr")).into_iter().flatten() {
+            let path = entry?.path();
+            if !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("cbn"))
+            {
+                continue;
+            }
+            let library = creature::library(&fs::read(&path)?)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let model = path.file_stem().unwrap_or_default().to_string_lossy();
+            for (i, c) in library.clips.iter().enumerate() {
+                let name = c.name.splitn(3, '_').last().unwrap_or_default();
+                clips.insert(
+                    format!("{}/{name}", model.to_lowercase()),
+                    (libraries.len(), i),
+                );
+            }
+            libraries.push(library);
+        }
         Ok(Self {
             archive,
             index,
@@ -115,18 +139,27 @@ impl Studio {
         self.clips
             .iter()
             .map(|(name, &(l, c))| {
-                let seconds = self.libraries[l].clips[c].seconds();
-                (name.clone(), ClipInfo { seconds })
+                let clip = &self.libraries[l].clips[c];
+                let (seconds, distance) = (clip.seconds(), clip.distance);
+                (name.clone(), ClipInfo { seconds, distance })
             })
             .collect()
     }
+}
+
+struct Piece {
+    triangles: Range<u32>,
+    texture: wgpu::BindGroup,
+    cutout: bool,
+    /// Pelle di una creatura cattiva e di una buona.
+    moods: Option<[wgpu::BindGroup; 2]>,
 }
 
 struct Skin {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     /// Livelli di dettaglio, dal più fine; ogni parte ha la sua texture.
-    levels: Vec<Vec<(Range<u32>, wgpu::BindGroup, bool)>>,
+    levels: Vec<Vec<Piece>>,
     bones: usize,
     /// Posizione a riposo dell'osso che regge gli attrezzi.
     grip: Option<Matrix>,
@@ -145,11 +178,12 @@ pub struct Actors {
     skins: HashMap<String, Option<Skin>>,
     solid: wgpu::RenderPipeline,
     cutout: wgpu::RenderPipeline,
+    moody: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     bones: Bones,
     instances: wgpu::Buffer,
     /// Modello e livello di dettaglio delle figure visibili, nell'ordine delle istanze.
-    shown: Vec<(String, usize)>,
+    shown: Vec<(String, usize, f32)>,
 }
 
 fn storage(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, capacity: u64) -> Bones {
@@ -174,10 +208,13 @@ fn storage(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, capacity: u64)
     }
 }
 
+/// Posizione, scala, rotazione, prima matrice e indole.
+const STRIDE: u64 = 32;
+
 fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: count as u64 * 28,
+        size: count as u64 * STRIDE,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
@@ -205,13 +242,17 @@ impl Actors {
                 count: None,
             }],
         });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[globals, &textures.layout, &layout],
-            push_constant_ranges: &[],
+        let groups = [globals, &textures.layout, &layout, &textures.layout];
+        let layouts = [3, 4].map(|used| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &groups[..used],
+                push_constant_ranges: &[],
+            })
         });
         let per_vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 5 => Uint8x4, 6 => Float32x4];
-        let per_instance = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x2, 7 => Uint32];
+        let per_instance =
+            wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x2, 7 => Uint32, 8 => Float32];
         let buffers = [
             wgpu::VertexBufferLayout {
                 array_stride: 52,
@@ -219,15 +260,15 @@ impl Actors {
                 attributes: &per_vertex,
             },
             wgpu::VertexBufferLayout {
-                array_stride: 28,
+                array_stride: STRIDE,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &per_instance,
             },
         ];
-        let pipeline = |fragment| {
+        let pipeline = |fragment, pl| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
-                layout: Some(&pl),
+                layout: Some(pl),
                 vertex: wgpu::VertexState {
                     module: shader,
                     entry_point: Some("actor_vs"),
@@ -259,8 +300,9 @@ impl Actors {
         Self {
             studio,
             skins: HashMap::new(),
-            solid: pipeline("object_fs"),
-            cutout: pipeline("cutout_fs"),
+            solid: pipeline("object_fs", &layouts[0]),
+            cutout: pipeline("cutout_fs", &layouts[0]),
+            moody: pipeline("mood_fs", &layouts[1]),
             bones: storage(device, &layout, 1 << 16),
             layout,
             instances: instance_buffer(device, 64),
@@ -282,6 +324,8 @@ impl Actors {
                 // Il file indica il nome comune alle immagini di colore, rilievo e lucentezza.
                 for m in &mut model.materials {
                     m.diffuse = m.diffuse.to_lowercase().replace(".dds", "_base_d.dds");
+                    // Gli occhi hanno un foro trasparente davanti all'iride.
+                    m.kind = "alpha".to_owned();
                 }
                 model
             }
@@ -339,7 +383,22 @@ impl Actors {
                 let texture = textures.bind_or_missing(device, queue, dds.as_deref());
                 let kind = material.kind.to_lowercase();
                 let cutout = kind.contains("alpha") || matches!(surface(&kind), Surface::Cutout);
-                parts.push((p.indices.clone(), texture, cutout));
+                let mut moods = Vec::new();
+                for mood in ["evil", "good"] {
+                    let file = file.replace("_base_d.dds", &format!("_{mood}_d.dds"));
+                    // Mano e consiglieri non cambiano.
+                    let entry = self.studio.index.get(&file);
+                    if let Some(e) = entry.filter(|_| file.contains(mood) && name != "bhand") {
+                        let dds = self.studio.archive.read(e)?;
+                        moods.push(textures.bind_or_missing(device, queue, Some(&dds)));
+                    }
+                }
+                parts.push(Piece {
+                    triangles: p.indices.clone(),
+                    texture,
+                    cutout,
+                    moods: moods.try_into().ok(),
+                });
             }
             if !parts.is_empty() {
                 levels.push(parts);
@@ -348,7 +407,7 @@ impl Actors {
         let Some(finest) = levels.first() else {
             return Err("niente da disegnare".into());
         };
-        let finest: Vec<Range<u32>> = finest.iter().map(|p| p.0.clone()).collect();
+        let finest: Vec<Range<u32>> = finest.iter().map(|p| p.triangles.clone()).collect();
         let used = finest.iter().flat_map(|r| {
             let points = &model.indices[r.start as usize..r.end as usize];
             points.iter().map(|&i| &model.vertices[usize::from(i)])
@@ -448,7 +507,9 @@ impl Actors {
             let mut show = |model: &str, levels: usize, base: u32| {
                 place.iter().for_each(|v| instances.extend(v.to_le_bytes()));
                 instances.extend(base.to_le_bytes());
-                self.shown.push((model.to_owned(), level.min(levels - 1)));
+                instances.extend(f.virtue.abs().to_le_bytes());
+                let level = level.min(levels - 1);
+                self.shown.push((model.to_owned(), level, f.virtue));
             };
             show(&f.model, skin.levels.len(), base);
             if let Some((model, levels, matrix)) = tool {
@@ -476,17 +537,25 @@ impl Actors {
             return;
         }
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for (i, (model, level)) in self.shown.iter().enumerate() {
+        for (i, (model, level, virtue)) in self.shown.iter().enumerate() {
             let Some(Some(skin)) = self.skins.get(model) else {
                 continue;
             };
             pass.set_vertex_buffer(0, skin.vertices.slice(..));
             pass.set_index_buffer(skin.indices.slice(..), wgpu::IndexFormat::Uint16);
-            for (triangles, texture, cutout) in &skin.levels[*level] {
-                pass.set_pipeline(if *cutout { &self.cutout } else { &self.solid });
-                pass.set_bind_group(1, texture, &[]);
+            for p in &skin.levels[*level] {
+                let mood = p.moods.as_ref().filter(|_| *virtue != 0.0);
+                pass.set_pipeline(match (mood, p.cutout) {
+                    (Some(_), _) => &self.moody,
+                    (None, true) => &self.cutout,
+                    (None, false) => &self.solid,
+                });
+                pass.set_bind_group(1, &p.texture, &[]);
                 pass.set_bind_group(2, &self.bones.bind, &[]);
-                pass.draw_indexed(triangles.clone(), 0, i as u32..i as u32 + 1);
+                if let Some(mood) = mood {
+                    pass.set_bind_group(3, &mood[usize::from(*virtue > 0.0)], &[]);
+                }
+                pass.draw_indexed(p.triangles.clone(), 0, i as u32..i as u32 + 1);
             }
         }
     }

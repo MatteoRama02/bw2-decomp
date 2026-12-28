@@ -20,10 +20,11 @@ pub const IDENTITY: Matrix = [
     [0.0, 0.0, 1.0, 0.0],
 ];
 
-pub(crate) const STILL: Matrix = [
+/// Le ossa di chi ha `unrest` sono riflesse rispetto ai fotogrammi: y e z si scambiano.
+const MIRROR: Matrix = [
     [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +47,9 @@ pub struct Clip {
     pub frames: usize,
     /// Strada percorsa in un ciclo, per camminate e corse.
     pub distance: f32,
+    /// Osso che porta in giro tutto il corpo, e quanto avanza in un ciclo: qui viene tolto,
+    /// perché a spostare chi cammina ci pensa il gioco.
+    drift: Option<(usize, [f32; 3])>,
     pub cyclic: bool,
     first: Vec<Key>,
     rotating: Vec<usize>,
@@ -61,8 +65,6 @@ pub struct Library {
     /// Dal modello allo spazio di ogni osso a riposo. Se c'è, i fotogrammi contengono la posa
     /// intera di ogni osso rispetto al padre.
     pub unrest: Vec<Matrix>,
-    /// Dagli assi delle animazioni a quelli del modello, per chi ha `unrest`.
-    pub upright: Matrix,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -119,27 +121,36 @@ impl Library {
             bones,
             clips,
             unrest: Vec::new(),
-            upright: STILL,
         })
     }
 
     /// Matrici che portano i vertici dalla posa di riposo a quella dell'istante `time`.
     pub fn pose(&self, clip: &Clip, time: f32) -> Vec<Matrix> {
-        let local = clip.sample(time);
+        let keys = clip.sample(time);
+        let mut local: Vec<Matrix> = keys.iter().map(matrix).collect();
+        if !self.unrest.is_empty() {
+            for (m, _) in local
+                .iter_mut()
+                .zip(&self.bones)
+                .filter(|(_, b)| b.parent.is_none())
+            {
+                *m = multiply(m, &MIRROR);
+            }
+        }
         (0..self.bones.len())
             .map(|i| {
-                let mut m = matrix(&local[i]);
+                let mut m = local[i];
                 let mut at = i;
                 // Un file rovinato potrebbe contenere un ciclo: mai più passi delle ossa.
                 for _ in 0..self.bones.len() {
                     let Some(parent) = self.bones[at].parent else {
                         break;
                     };
-                    m = multiply(&matrix(&local[parent]), &m);
+                    m = multiply(&local[parent], &m);
                     at = parent;
                 }
                 match self.unrest.get(i) {
-                    Some(rest) => multiply(&self.upright, &multiply(&m, rest)),
+                    Some(rest) => multiply(&m, rest),
                     None => m,
                 }
             })
@@ -190,6 +201,7 @@ impl Clip {
             rate,
             frames,
             distance,
+            drift: None,
             cyclic: head[116] != 0,
             first,
             rotating,
@@ -203,14 +215,23 @@ impl Clip {
                 .collect(),
         })
     }
-    /// Vero se l'ultimo fotogramma è uguale al primo.
-    pub(crate) fn returns(&self) -> bool {
-        let mut pairs = self.first.iter().zip(self.frame(self.frames - 1));
-        self.frames > 1
-            && pairs.all(|(a, b)| {
+
+    /// Se l'ultimo fotogramma è uguale al primo ne fa un ciclo. Il corpo, che dipende
+    /// dall'osso `root`, può trovarsi più avanti: è la strada percorsa.
+    pub(crate) fn close(&mut self, root: usize) {
+        let last = self.frame(self.frames - 1);
+        let mut pairs = self.first.iter().zip(&last).enumerate();
+        self.cyclic = self.frames > 1
+            && pairs.all(|(bone, (a, b))| {
                 let dot: f32 = (0..4).map(|i| a.rotation[i] * b.rotation[i]).sum();
-                dot.abs() > 0.9999 && (0..3).all(|i| (a.shift[i] - b.shift[i]).abs() < 0.5)
-            })
+                let still = |i: usize| (a.shift[i] - b.shift[i]).abs() < 0.5;
+                dot.abs() > 0.97 && (0..3).all(|i| still(i) || (bone == root && i != 1))
+            });
+        if let (true, Some(a), Some(b)) = (self.cyclic, self.first.get(root), last.get(root)) {
+            let drift = [b.shift[0] - a.shift[0], 0.0, b.shift[2] - a.shift[2]];
+            self.distance = drift[0].hypot(drift[2]);
+            self.drift = Some((root, drift));
+        }
     }
 
     /// Durata di un ciclo in secondi.
@@ -266,6 +287,12 @@ impl Clip {
         for (&bone, v) in self.shifting.iter().zip(shifts.as_chunks::<3>().0) {
             for i in 0..3 {
                 keys[bone].shift[i] += (unit(v[i]) * 2.0 - 1.0) * self.scale[i];
+            }
+        }
+        if let Some((root, drift)) = self.drift {
+            let k = n as f32 / (self.frames - 1) as f32;
+            for (v, d) in keys[root].shift.iter_mut().zip(drift) {
+                *v -= d * k;
             }
         }
         keys

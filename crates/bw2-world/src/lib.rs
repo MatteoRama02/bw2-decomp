@@ -6,6 +6,7 @@
 
 mod advisor;
 mod camera;
+mod creature;
 mod fixture;
 mod hand;
 mod objectives;
@@ -20,6 +21,7 @@ use bw2_script::{
 };
 pub use camera::{progress, Vec3, View, DEFAULT_LENS};
 use camera::{Glide, Path};
+pub use creature::Creature;
 pub use fixture::{Fixture, Placed};
 pub use hand::{Hand, Pick};
 pub use objectives::{Entry, Objectives};
@@ -51,6 +53,8 @@ pub struct World {
     pub widescreen: bool,
     /// Uno script tiene la telecamera.
     pub camera_taken: bool,
+    /// La telecamera è dello script, ma la mano resta a chi gioca.
+    pub camera_shared: bool,
     dialogue_taken: bool,
     pub sounds: Sounds,
     pub advisors: Advisors,
@@ -84,6 +88,11 @@ pub struct World {
     timers: BTreeMap<u32, (f32, f32)>,
     /// Animazioni note, per nome in minuscolo.
     pub clips: HashMap<String, ClipInfo>,
+    /// Animazioni delle creature, nell'ordine in cui gli script le indicano.
+    pub moves: Vec<String>,
+    /// Creatura di chi gioca e la sua specie.
+    pet: Option<u32>,
+    species: u32,
     /// Quota del terreno, per chi cammina.
     pub ground: Option<Box<dyn Fn(f32, f32) -> f32>>,
     /// Testi del programma, indicati per posizione.
@@ -108,6 +117,7 @@ impl World {
             fade: Glide::still([0.0; 4]),
             widescreen: false,
             camera_taken: false,
+            camera_shared: false,
             dialogue_taken: false,
             sounds: Sounds::default(),
             advisors: Advisors::default(),
@@ -131,6 +141,9 @@ impl World {
             tribute_shown: false,
             timers: BTreeMap::new(),
             clips: HashMap::new(),
+            moves: Vec::new(),
+            pet: None,
+            species: 0,
             ground: None,
             strings: Vec::new(),
             eye_follow: None,
@@ -305,7 +318,10 @@ impl Host for World {
         let number = |s: &mut Stack| s.pop().as_f32();
         // Un nuovo ordine alla telecamera interrompe l'inseguimento.
         let both = n.name.ends_with("CAMERA_POS_FOC_LENS")
-            || matches!(n.name, "PLAY_CAMERA_PATH" | "END_CAMERA_CONTROL");
+            || matches!(
+                n.name,
+                "PLAY_CAMERA_PATH" | "END_CAMERA_CONTROL" | "END_INTERACTIVE_CAMERA_CONTROL"
+            );
         if both
             || n.name.starts_with("SET_CAMERA_POSITION")
             || n.name.starts_with("MOVE_CAMERA_POSITION")
@@ -376,12 +392,15 @@ impl Host for World {
                 let done = self.eye.done() && self.focus.done() && !self.path.playing();
                 s.push(Value::bool(done));
             }
-            "START_CAMERA_CONTROL" => s.push(Value::bool(!std::mem::replace(
-                &mut self.camera_taken,
-                true,
-            ))),
-            "END_CAMERA_CONTROL" => {
-                self.camera_taken = false;
+            "START_CAMERA_CONTROL" | "START_INTERACTIVE_CAMERA_CONTROL" => {
+                let free = !std::mem::replace(&mut self.camera_taken, true);
+                if free {
+                    self.camera_shared = n.name == "START_INTERACTIVE_CAMERA_CONTROL";
+                }
+                s.push(Value::bool(free));
+            }
+            "END_CAMERA_CONTROL" | "END_INTERACTIVE_CAMERA_CONTROL" => {
+                (self.camera_taken, self.camera_shared) = (false, false);
                 self.path = Path::default();
             }
             "SET_WIDESCREEN" => self.widescreen = s.pop().bits != 0,
@@ -447,9 +466,14 @@ impl Host for World {
             }
             "CREATE" => {
                 let position = s.pop_vector();
-                let (sub_kind, kind) = (s.pop().bits, s.pop().bits);
+                let (mut sub_kind, kind) = (s.pop().bits, s.pop().bits);
                 let id = self.new_id();
+                let beast = creature::is_creature(kind);
+                if beast && sub_kind == creature::CHOSEN {
+                    sub_kind = self.species;
+                }
                 let mut thing = Thing::new(kind, sub_kind, position);
+                thing.creature = beast.then(|| Creature::new(sub_kind, &self.clips));
                 if let Some(ground) = &self.ground {
                     thing.settle(ground(position[0], position[2]));
                 }
@@ -542,11 +566,72 @@ impl Host for World {
                     offset.go(to, seconds, (0.0, 0.0));
                 }
             }
-            "SET_FOCUS" => {
+            "SET_FOCUS" | "SNAP_CREATURE_FOCUS" => {
                 let to = s.pop_vector();
                 if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    let before = t.facing;
                     t.face(to);
+                    // Una creatura si gira poco alla volta, se lo script non ha fretta.
+                    if let Some(c) = &mut t.creature {
+                        c.toward = (n.name == "SET_FOCUS")
+                            .then(|| std::mem::replace(&mut t.facing, before));
+                    }
                 }
+            }
+            "THING_PLAY_ANIM" => {
+                // L'ultimo valore è la durata del passaggio dall'animazione precedente.
+                let (_blend, loops) = (number(s), number(s));
+                let (thing, number) = (s.pop().bits, s.pop().bits);
+                let name = self.moves.get(number as usize);
+                if let Some(t) = self.things.get_mut(&thing) {
+                    let model = t.creature.as_ref().map(|c| c.model);
+                    let clip = model.zip(name).map(|(m, name)| format!("{m}/{name}"));
+                    // Non tutte le specie hanno tutte le animazioni.
+                    let clip = clip.filter(|c| self.clips.contains_key(c));
+                    t.act = clip.map(|clip| Act {
+                        clip,
+                        time: 0.0,
+                        loops,
+                    });
+                }
+            }
+            "SET_CREATURE_VARIALBE_OVER_TIME" => {
+                let (seconds, to, which) = (number(s), number(s), s.pop().bits);
+                let thing = self.things.get_mut(&s.pop().bits);
+                if let Some(c) = thing.and_then(|t| t.creature.as_mut()) {
+                    c.change(which, to, seconds);
+                }
+            }
+            "SET_CREATURE_ALWAYS_RUN" => {
+                let thing = self.things.get_mut(&s.pop().bits);
+                let runs = s.pop().bits != 0;
+                if let Some(c) = thing.and_then(|t| t.creature.as_mut()) {
+                    c.runs = runs;
+                }
+            }
+            "CREATURE_FORCE_FINISH" => {
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    (t.act, t.walk) = (None, None);
+                }
+            }
+            "CREATURE_SET_PLAYER" => {
+                let (id, player) = (s.pop().bits, number(s));
+                let species = self.things.get(&id).map(|t| t.sub_kind);
+                if let (Some(species), true) = (species, player == 0.0) {
+                    (self.pet, self.species) = (Some(id), species);
+                }
+            }
+            "CALL_PLAYER_CREATURE" => {
+                let pet = self.pet.filter(|_| number(s) == 0.0);
+                let pet = pet.filter(|id| self.things.contains_key(id));
+                s.push(Value {
+                    bits: pet.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "IS_CREATURE_AVAILABLE" => {
+                let species = s.pop().bits;
+                s.push(Value::bool(creature::available(species)));
             }
             "MOVE_GAME_THING" => {
                 // Il significato degli ultimi tre valori resta da capire.
@@ -555,9 +640,12 @@ impl Host for World {
                 if let Some(t) = self.things.get_mut(&s.pop().bits) {
                     t.act = None;
                     t.walk = Some(Walk { to, time: 0.0 });
+                    if let Some(c) = &mut t.creature {
+                        c.toward = None;
+                    }
                 }
             }
-            "PLAYED" => {
+            "PLAYED" | "HAS_CREATURE_FINISHED_SCRIPT_ACTION" => {
                 let id = s.pop().bits;
                 let busy = self.things.get(&id).is_some_and(Thing::busy);
                 s.push(Value::bool(!busy));
@@ -1026,6 +1114,13 @@ impl Host for World {
                 s.pop();
                 let id = s.pop().bits;
                 s.push(Value::bool(self.hand.clicked == Some(id)));
+            }
+            "GET_OBJECT_CLICKED" => {
+                s.pop();
+                s.push(Value {
+                    bits: self.hand.clicked.unwrap_or(0),
+                    kind: OBJECT,
+                });
             }
             "CLEAR_CLICKED_OBJECT" => {
                 s.pop();

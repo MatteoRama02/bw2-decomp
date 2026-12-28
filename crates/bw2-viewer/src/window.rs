@@ -127,11 +127,12 @@ impl App {
         if !filmed {
             self.fly(dt);
         }
+        let idle = self.show.as_ref().is_some_and(|s| !s.lends_hand());
         let Some(g) = &mut self.gpu else {
             return Ok(());
         };
         let aspect = g.config.width as f32 / g.config.height as f32;
-        let ray = self.pointer.filter(|_| !filmed && !self.dragging);
+        let ray = self.pointer.filter(|_| !idle && !self.dragging);
         let height = |x, z| self.ground.elevation_at(x, z);
         self.hand.advance(
             dt,
@@ -147,8 +148,7 @@ impl App {
         );
         let world = self.show.as_mut().map(Show::world);
         exchange(&mut self.hand, world, &mut g.renderer);
-        g.window
-            .set_cursor_visible(filmed || self.pointer.is_none());
+        g.window.set_cursor_visible(idle || self.pointer.is_none());
         Ok(())
     }
 

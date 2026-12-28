@@ -1,0 +1,6 @@
+target/
+# Mai versionare i dati originali del gioco
+*.chl
+*.stuff
+*.lug
+*.iso

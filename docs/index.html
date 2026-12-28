@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bw2-decomp: Black &amp; White 2, riscritto in Rust</title>
+<meta name="description" content="Progetto non ufficiale che ricostruisce in Rust i formati di Black &amp; White 2, per un motore nativo su macOS e Windows.">
+<style>
+:root{--ink:#14130f;--paper:#f3f0e7;--gold:#d9a93a;--rust:#8f3d17;--mono:ui-monospace,"SF Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:1.0625rem/1.6 "Avenir Next","Segoe UI",system-ui,sans-serif}
+a{color:inherit;text-underline-offset:.2em}
+a:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+h1,h2{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;font-weight:600;line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(2.3rem,5vw,4rem)}
+h2{font-size:clamp(1.6rem,3vw,2.2rem);margin-bottom:1rem}
+p{max-width:62ch;margin:0 0 1rem}
+code,pre{font-family:var(--mono);font-size:.9em}
+.split{display:grid;grid-template-columns:1fr 1fr}
+.split>div{padding:clamp(1.5rem,5vw,4.5rem)}
+.dark{background:var(--ink);color:var(--paper)}
+.hero{min-height:78vh}
+.hero>div{display:flex;flex-direction:column;justify-content:center}
+.hero p{margin-top:1.4rem;font-size:1.15rem}
+.btn{align-self:flex-start;margin-top:1rem;padding:.75rem 1.3rem;background:var(--ink);color:var(--paper);text-decoration:none;font-weight:600}
+.btn:hover{background:var(--rust)}
+dl{margin:0;display:grid;gap:1.6rem}
+dt{font-family:var(--mono);font-size:clamp(1.7rem,3.6vw,2.8rem);line-height:1.1;color:var(--gold);font-variant-numeric:tabular-nums}
+dd{margin:.25rem 0 0;max-width:38ch}
+section.wide{padding:clamp(2.5rem,6vw,5rem) clamp(1.5rem,5vw,4.5rem)}
+ul{padding-left:1.1rem;margin:0}li{margin-bottom:.6rem;max-width:54ch}
+pre{background:var(--ink);color:var(--paper);padding:1.2rem 1.4rem;overflow-x:auto;margin:0 0 1rem;line-height:1.7}
+footer{padding:2rem clamp(1.5rem,5vw,4.5rem);border-top:1px solid #c9c3b2;font-size:.92rem}
+@media(max-width:760px){.split{grid-template-columns:1fr}.hero{min-height:0}}
+</style>
+</head>
+<body>
+<main>
+<header class="split hero">
+  <div>
+    <h1>Black &amp; White&nbsp;2, un pezzo alla volta, in Rust</h1>
+    <p>bw2-decomp ricostruisce i formati del gioco del 2005 per arrivare a un motore nativo su macOS e Windows. Non è ancora giocabile: oggi legge, riscrive e disassembla gli script delle mappe.</p>
+    <a class="btn" href="https://github.com/MatteoRama02/bw2-decomp">Apri il codice su GitHub</a>
+  </div>
+  <div class="dark">
+    <dl>
+      <div><dt>380.191</dt><dd>istruzioni lette dai 10 file di script del disco europeo</dd></div>
+      <div><dt>1.196</dt><dd>script con nome, file sorgente e variabili originali</dd></div>
+      <div><dt>10 su 10</dt><dd>file riscritti identici all'originale, byte per byte</dd></div>
+    </dl>
+  </div>
+</header>
+<section class="split" aria-label="Stato del progetto">
+  <div class="dark">
+    <h2>Ancora al buio</h2>
+    <ul>
+      <li>La macchina virtuale che esegue gli script.</li>
+      <li>I nomi e il comportamento delle funzioni native.</li>
+      <li>Modelli, texture, terreni e audio.</li>
+      <li>Rendering, fisica e IA della creatura. L'eseguibile originale è cifrato e il progetto non aggira la protezione: queste parti vanno riscritte.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>Già in chiaro</h2>
+    <ul>
+      <li>Il formato <code>.chl</code>, versione 12, sezione per sezione.</li>
+      <li>Un disassemblatore che risolve variabili, salti e chiamate tra script.</li>
+      <li>Una libreria Rust senza dipendenze esterne, riutilizzabile per mod e strumenti.</li>
+    </ul>
+  </div>
+</section>
+<section class="wide">
+  <h2>Provalo con la tua copia</h2>
+  <p>Servono Rust stabile e i file <code>.chl</code> nella cartella <code>Scripts/BW2</code> del gioco installato.</p>
+<pre><code>cargo build --release
+./target/release/bw2-tools check Land1.chl
+./target/release/bw2-tools disasm Land1.chl Land1.txt</code></pre>
+  <p>Test e lint passano su macOS. Per Windows è verificata la compilazione, non ancora l'esecuzione.</p>
+</section>
+</main>
+<footer><p>Progetto indipendente, non affiliato a Lionhead Studios, Electronic Arts o Microsoft. Non contiene file del gioco: serve una copia originale.</p></footer>
+</body>
+</html>

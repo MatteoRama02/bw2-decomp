@@ -2,6 +2,7 @@ mod camera;
 mod ground;
 mod mesh;
 mod objects;
+mod play;
 mod render;
 mod scene;
 mod texture;
@@ -9,7 +10,7 @@ mod window;
 
 use bw2_formats::terrain::Terrain;
 use camera::Camera;
-use render::Renderer;
+use render::{Overlay, Renderer};
 use scene::Scene;
 use std::{error::Error, fs, process::ExitCode, time::Instant};
 
@@ -23,7 +24,7 @@ fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>
     }
 }
 
-fn screenshot(scene: Scene, camera: Camera, output: &str) -> Result<()> {
+fn screenshot(scene: Scene, frame: (Camera, Overlay), output: &str) -> Result<()> {
     const W: u32 = 1600;
     const H: u32 = 900;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -53,7 +54,14 @@ fn screenshot(scene: Scene, camera: Camera, output: &str) -> Result<()> {
     const FRAMES: u32 = 100;
     for _ in 0..FRAMES {
         let mut encoder = device.create_command_encoder(&Default::default());
-        visible = renderer.draw(&device, &queue, &mut encoder, &view, (W, H), &camera);
+        visible = renderer.draw(
+            &device,
+            &queue,
+            &mut encoder,
+            &view,
+            (W, H),
+            (&frame.0, frame.1),
+        );
         queue.submit([encoder.finish()]);
         device.poll(wgpu::Maintain::Wait);
     }
@@ -104,22 +112,39 @@ fn screenshot(scene: Scene, camera: Camera, output: &str) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [file] => window::run(Scene::load(file)?),
+        [file] => window::run(Scene::load(file)?, None),
+        [file, "--play", script_file, script] => {
+            let scene = Scene::load(file)?;
+            let show = play::Show::new(script_file, script, &scene)?;
+            window::run(scene, Some(show))
+        }
+        [file, "--play", script_file, script, seconds, output] => {
+            let scene = Scene::load(file)?;
+            let mut show = play::Show::new(script_file, script, &scene)?;
+            let steps = (seconds.parse::<f32>()? * 60.0) as u32;
+            (0..steps).try_for_each(|_| show.advance(1.0 / 60.0))?;
+            show.report();
+            screenshot(scene, show.frame(), output)
+        }
         [file, mode @ ("--screenshot" | "--screenshot-start"), output] => {
             let scene = Scene::load(file)?;
             let camera = match scene.camera {
                 Some(c) if mode == "--screenshot-start" => Camera::from_map(c),
                 _ => Camera::overview(scene.terrain.size),
             };
-            screenshot(scene, camera, output)
+            screenshot(scene, (camera, Overlay::default()), output)
         }
         [file, "--screenshot-at", x, z, output] => {
             let (x, z): (f32, f32) = (x.parse()?, z.parse()?);
             let ground = Terrain::parse(&fs::read(file)?)?.elevation_at(x, z);
             let camera = Camera::from_map([x - 55.0, ground + 50.0, z - 55.0, x, ground, z]);
-            screenshot(Scene::load(file)?, camera, output)
+            screenshot(Scene::load(file)?, (camera, Overlay::default()), output)
         }
-        _ => Err("uso: bw2-viewer FILE.ter [--screenshot | --screenshot-start | --screenshot-at X Z] [USCITA.png]".into()),
+        _ => Err("uso:
+  bw2-viewer FILE.ter
+  bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png]
+  bw2-viewer FILE.ter --screenshot | --screenshot-start | --screenshot-at X Z  USCITA.png"
+            .into()),
     }
 }
 

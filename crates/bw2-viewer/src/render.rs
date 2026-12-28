@@ -11,10 +11,21 @@ use wgpu::util::DeviceExt;
 pub const SAMPLES: u32 = 4;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// Effetti delle scene disegnati sopra all'immagine.
+#[derive(Clone, Copy, Default)]
+pub struct Overlay {
+    pub fade: [f32; 4],
+    pub widescreen: bool,
+}
+
+/// Altezza di ciascuna banda, come parte di mezzo schermo.
+const BAR: f32 = 0.24;
+
 pub struct Renderer {
     terrain: wgpu::RenderPipeline,
     water: wgpu::RenderPipeline,
     seabed: wgpu::RenderPipeline,
+    overlay: wgpu::RenderPipeline,
     objects: Objects,
     ground: wgpu::BindGroup,
     layer_count: f32,
@@ -50,7 +61,7 @@ impl Renderer {
             })
         };
         let globals = buffer(
-            &[0; 96],
+            &[0; 112],
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -172,6 +183,15 @@ impl Renderer {
                 None,
                 true,
             ),
+            overlay: pipeline(
+                &pl,
+                "overlay_vs",
+                "overlay_fs",
+                &[],
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                false,
+            ),
             globals,
             bind,
             vertices: buffer(
@@ -198,7 +218,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         (w, h): (u32, u32),
-        camera: &Camera,
+        (camera, overlay): (&Camera, Overlay),
     ) -> (usize, usize) {
         if self.targets.as_ref().is_none_or(|t| (t.0, t.1) != (w, h)) {
             let make = |format| {
@@ -226,8 +246,14 @@ impl Renderer {
         };
         let matrix = camera.matrix(w as f32 / h as f32);
         let mut data = matrix.to_cols_array().to_vec();
-        data.extend(camera.eye.extend(1.0).to_array());
+        data.extend(
+            camera
+                .eye
+                .extend(if overlay.widescreen { BAR } else { 0.0 })
+                .to_array(),
+        );
         data.extend([self.water_level, self.size.x, self.size.z, self.layer_count]);
+        data.extend(overlay.fade);
         queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&data));
         let objects = self.objects.prepare(queue, camera.eye, &matrix);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -271,6 +297,10 @@ impl Renderer {
         pass.draw(0..4, 1..2);
         pass.set_pipeline(&self.water);
         pass.draw(0..4, 0..1);
+        if overlay.widescreen || overlay.fade[3] > 0.0 {
+            pass.set_pipeline(&self.overlay);
+            pass.draw(0..4, 0..1);
+        }
         (visible, objects)
     }
 

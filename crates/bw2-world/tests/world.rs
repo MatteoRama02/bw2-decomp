@@ -1,0 +1,132 @@
+use bw2_script::vm::{Host, Stack, Value};
+use bw2_world::{progress, World};
+
+fn call(w: &mut World, id: u32, arguments: &[f32]) -> Stack {
+    let mut s = Stack::default();
+    arguments.iter().for_each(|&a| s.push(Value::float(a)));
+    w.call(id, &mut s);
+    s
+}
+const MOVE: u32 = 130;
+const FOCUS: u32 = 129;
+const EYE: u32 = 128;
+const QUEUE: u32 = 23;
+const PLAY: u32 = 22;
+
+fn world() -> World {
+    World::new([0.0; 3], [0.0, 0.0, 1.0])
+}
+
+#[test]
+fn camera_glides_and_a_cut_interrupts_it() {
+    let mut w = world();
+    call(&mut w, MOVE, &[10.0, 0.0, 0.0, 4.0]);
+    w.advance(1.0);
+    assert_eq!(w.view().eye, [2.5, 0.0, 0.0]);
+    assert_eq!(call(&mut w, 159, &[]).pop(), Value::bool(false));
+    w.advance(9.0);
+    assert_eq!(w.view().eye, [10.0, 0.0, 0.0]);
+    assert_eq!(call(&mut w, 159, &[]).pop(), Value::bool(true));
+    call(&mut w, MOVE, &[0.0, 0.0, 0.0, 4.0]);
+    call(&mut w, EYE, &[5.0, 6.0, 7.0]);
+    w.advance(1.0);
+    assert_eq!(w.view().eye, [5.0, 6.0, 7.0]);
+}
+
+#[test]
+fn easing_is_smooth_and_complete() {
+    for (ease_in, ease_out) in [(0.0, 0.0), (4.0, 4.0), (2.0, 0.0), (30.0, 10.0)] {
+        assert_eq!(progress(0.0, 20.0, ease_in, ease_out), 0.0);
+        assert_eq!(progress(20.0, 20.0, ease_in, ease_out), 1.0);
+        let samples: Vec<f32> = (0..=2000)
+            .map(|i| progress(i as f32 / 100.0, 20.0, ease_in, ease_out))
+            .collect();
+        assert!(samples
+            .windows(2)
+            .all(|w| w[1] >= w[0] && w[1] - w[0] < 0.0012));
+    }
+    assert_eq!(progress(0.0, 0.0, 0.0, 0.0), 1.0);
+}
+
+#[test]
+fn path_passes_through_every_point() {
+    let mut w = world();
+    for (x, time) in [(10.0, 0.0), (20.0, 2.0), (50.0, 3.0), (40.0, 1.0)] {
+        call(&mut w, QUEUE, &[x, 1.0, 2.0, x, 0.0, 9.0, time]);
+    }
+    call(&mut w, PLAY, &[0.0, 0.0, 0.0]);
+    let mut x = |dt: f32| {
+        w.advance(dt);
+        assert_eq!(w.view().focus[0], w.view().eye[0]);
+        w.view().eye[0]
+    };
+    for (dt, expected) in [
+        (0.0, 10.0),
+        (2.0, 20.0),
+        (3.0, 50.0),
+        (1.0, 40.0),
+        (5.0, 40.0),
+    ] {
+        assert!((x(dt) - expected).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn path_starts_from_the_current_camera_when_the_first_point_takes_time() {
+    let mut w = world();
+    call(&mut w, QUEUE, &[8.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0]);
+    call(&mut w, PLAY, &[0.0, 0.0, 0.0]);
+    w.advance(1.0);
+    assert!((w.view().eye[0] - 4.0).abs() < 1e-4);
+}
+
+#[test]
+fn only_one_script_at_a_time_takes_the_camera() {
+    let mut w = world();
+    assert_eq!(call(&mut w, 154, &[]).pop(), Value::bool(true));
+    assert_eq!(call(&mut w, 154, &[]).pop(), Value::bool(false));
+    call(&mut w, 155, &[]);
+    assert_eq!(call(&mut w, 154, &[]).pop(), Value::bool(true));
+}
+
+#[test]
+fn things_timers_and_properties() {
+    let mut w = world();
+    let mut s = Stack::default();
+    for v in [
+        Value::int(1),
+        Value::int(0),
+        Value::float(3.0),
+        Value::float(4.0),
+        Value::float(5.0),
+    ] {
+        s.push(v);
+    }
+    w.call(151, &mut s);
+    let marker = s.pop();
+    s.push(marker);
+    w.call(147, &mut s);
+    assert_eq!(s.pop_vector(), [3.0, 4.0, 5.0]);
+    for v in [Value::int(1), marker, Value::float(0.4)] {
+        s.push(v);
+    }
+    w.call(146, &mut s);
+    s.push(Value::int(1));
+    s.push(marker);
+    w.call(145, &mut s);
+    assert_eq!(s.pop().as_f32(), 0.4);
+    let timer = call(&mut w, 261, &[3.0]).pop();
+    w.advance(1.0);
+    s.push(timer);
+    w.call(262, &mut s);
+    assert_eq!(s.pop().as_f32(), 2.0);
+    assert!(s.is_empty());
+}
+
+#[test]
+fn unknown_functions_keep_the_stack_balanced() {
+    let mut w = world();
+    call(&mut w, FOCUS, &[1.0, 2.0, 3.0]);
+    let s = call(&mut w, 622, &[0.0; 13]);
+    assert_eq!((s.len(), w.missing.get(&622)), (1, Some(&1)));
+}

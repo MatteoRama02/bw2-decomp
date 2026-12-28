@@ -1,0 +1,371 @@
+//! Stato del gioco visto dagli script: telecamera, dissolvenze, timer, oggetti e dialoghi.
+//!
+//! I nomi delle funzioni sono documentati, il loro comportamento no: qui è ricostruito da
+//! come le usano gli script. Quelle non ancora realizzate restituiscono zero e finiscono in
+//! [`World::missing`], così si vede sempre cosa manca.
+
+mod camera;
+
+use bw2_script::{
+    native,
+    vm::{Fault, Host, Stack, Value, Vm, TURNS_PER_SECOND},
+    Program, VARIABLE,
+};
+pub use camera::{progress, Vec3, View, DEFAULT_LENS};
+use camera::{Glide, Path};
+use std::collections::BTreeMap;
+
+/// Durata di una battuta finché non c'è l'audio: una media, non un dato del gioco.
+const LINE_SECONDS: f32 = 4.5;
+/// Tipo dei valori che indicano un oggetto.
+const OBJECT: u32 = 4;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thing {
+    pub kind: u32,
+    pub sub_kind: u32,
+    pub position: Vec3,
+    properties: BTreeMap<u32, Value>,
+}
+
+pub struct World {
+    eye: Glide<3>,
+    focus: Glide<3>,
+    lens: Glide<1>,
+    roll: Glide<1>,
+    path: Path,
+    /// Colore e opacità della dissolvenza.
+    fade: Glide<4>,
+    pub widescreen: bool,
+    /// Uno script tiene la telecamera.
+    pub camera_taken: bool,
+    dialogue_taken: bool,
+    speaking: f32,
+    clock: f32,
+    things: BTreeMap<u32, Thing>,
+    /// Istante di scadenza e istante di avvio.
+    timers: BTreeMap<u32, (f32, f32)>,
+    next_id: u32,
+    random: u32,
+    /// Chiamate a funzioni non ancora realizzate.
+    pub missing: BTreeMap<u32, u32>,
+}
+
+impl World {
+    pub fn new(eye: Vec3, focus: Vec3) -> Self {
+        Self {
+            eye: Glide::still(eye),
+            focus: Glide::still(focus),
+            lens: Glide::still([DEFAULT_LENS]),
+            roll: Glide::still([0.0]),
+            path: Path::default(),
+            fade: Glide::still([0.0; 4]),
+            widescreen: false,
+            camera_taken: false,
+            dialogue_taken: false,
+            speaking: 0.0,
+            clock: 0.0,
+            things: BTreeMap::new(),
+            timers: BTreeMap::new(),
+            next_id: 1,
+            random: 0x9e37_79b9,
+            missing: BTreeMap::new(),
+        }
+    }
+
+    pub fn view(&self) -> View {
+        View {
+            eye: self.eye.value(),
+            focus: self.focus.value(),
+            lens: self.lens.value()[0],
+            roll: self.roll.value()[0],
+        }
+    }
+
+    /// Riporta agli script la telecamera mossa da chi gioca.
+    pub fn look(&mut self, eye: Vec3, focus: Vec3) {
+        self.eye = Glide::still(eye);
+        self.focus = Glide::still(focus);
+    }
+
+    pub fn fade(&self) -> [f32; 4] {
+        self.fade.value()
+    }
+
+    pub fn things(&self) -> &BTreeMap<u32, Thing> {
+        &self.things
+    }
+
+    pub fn advance(&mut self, dt: f32) {
+        self.clock += dt;
+        self.speaking = (self.speaking - dt).max(0.0);
+        self.fade.advance(dt);
+        self.lens.advance(dt);
+        self.roll.advance(dt);
+        if let Some((eye, focus)) = self.path.advance(dt) {
+            self.look(eye, focus);
+        } else {
+            self.eye.advance(dt);
+            self.focus.advance(dt);
+        }
+    }
+
+    fn new_id(&mut self) -> Value {
+        self.next_id += 1;
+        Value {
+            bits: self.next_id - 1,
+            kind: OBJECT,
+        }
+    }
+
+    fn position(&self, id: u32) -> Vec3 {
+        self.things.get(&id).map_or([0.0; 3], |t| t.position)
+    }
+
+    fn random(&mut self, low: f32, high: f32) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        low + (high - low) * (self.random >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// Una funzione sconosciuta tiene comunque in ordine la pila.
+    fn skip(&mut self, id: u32, s: &mut Stack) {
+        *self.missing.entry(id).or_default() += 1;
+        let (pops, pushes) = match native(id) {
+            Some(n) if n.pops != VARIABLE => (n.pops, n.pushes),
+            _ => (0, 0),
+        };
+        (0..pops).for_each(|_| {
+            s.pop();
+        });
+        (0..pushes).for_each(|_| s.push(Value::ZERO));
+    }
+}
+
+impl Host for World {
+    fn call(&mut self, id: u32, s: &mut Stack) {
+        let Some(n) = native(id) else {
+            return self.skip(id, s);
+        };
+        let number = |s: &mut Stack| s.pop().as_f32();
+        match n.name {
+            "SET_CAMERA_POSITION" => self.eye = Glide::still(s.pop_vector()),
+            "SET_CAMERA_FOCUS" => self.focus = Glide::still(s.pop_vector()),
+            "MOVE_CAMERA_POSITION" | "MOVE_CAMERA_FOCUS" => {
+                let (time, to) = (number(s), s.pop_vector());
+                let target = if n.name == "MOVE_CAMERA_FOCUS" {
+                    &mut self.focus
+                } else {
+                    &mut self.eye
+                };
+                target.go(to, time, (0.0, 0.0));
+            }
+            "MOVE_CAMERA_POSITION_WITH_EASEIN_EASEOUT"
+            | "MOVE_CAMERA_FOCUS_WITH_EASEIN_EASEOUT" => {
+                let (ease_out, ease_in, time) = (number(s), number(s), number(s));
+                let to = s.pop_vector();
+                let focus = n.name == "MOVE_CAMERA_FOCUS_WITH_EASEIN_EASEOUT";
+                let target = if focus {
+                    &mut self.focus
+                } else {
+                    &mut self.eye
+                };
+                target.go(to, time, (ease_in, ease_out));
+            }
+            "SET_CAMERA_LENS" => self.lens = Glide::still([number(s)]),
+            "MOVE_CAMERA_LENS" | "SET_CAMERA_ROLL" => {
+                let (time, to) = (number(s), number(s));
+                let target = if n.name == "SET_CAMERA_ROLL" {
+                    &mut self.roll
+                } else {
+                    &mut self.lens
+                };
+                target.go([to], time, (0.0, 0.0));
+            }
+            "SET_CAMERA_POS_FOC_LENS" | "MOVE_CAMERA_POS_FOC_LENS" => {
+                let time = if n.pops == 8 { number(s) } else { 0.0 };
+                let lens = number(s);
+                let (focus, eye) = (s.pop_vector(), s.pop_vector());
+                self.eye.go(eye, time, (0.0, 0.0));
+                self.focus.go(focus, time, (0.0, 0.0));
+                self.lens.go([lens], time, (0.0, 0.0));
+            }
+            "QUEUE_CAMERA_MOVE" => {
+                let time = number(s);
+                let (focus, eye) = (s.pop_vector(), s.pop_vector());
+                self.path.queue(eye, focus, time);
+            }
+            "PLAY_CAMERA_PATH" => {
+                // Il terzo valore sceglie il metodo di interpolazione, qui sempre lo stesso.
+                let (_method, ease_out, ease_in) = (s.pop(), number(s), number(s));
+                let v = self.view();
+                self.path.play(v.eye, v.focus, ease_in, ease_out);
+            }
+            "RESET_CAMERA_PATH" => self.path = Path::default(),
+            "GET_CAMERA_POSITION" => s.push_vector(self.eye.value()),
+            "GET_CAMERA_FOCUS" => s.push_vector(self.focus.value()),
+            "HAS_CAMERA_ARRIVED" => {
+                let done = self.eye.done() && self.focus.done() && !self.path.playing();
+                s.push(Value::bool(done));
+            }
+            "START_CAMERA_CONTROL" => s.push(Value::bool(!std::mem::replace(
+                &mut self.camera_taken,
+                true,
+            ))),
+            "END_CAMERA_CONTROL" => {
+                self.camera_taken = false;
+                self.path = Path::default();
+            }
+            "SET_WIDESCREEN" => self.widescreen = s.pop().bits != 0,
+            "SET_FADE" => {
+                let (time, b, g, r) = (number(s), number(s), number(s), number(s));
+                self.fade
+                    .go([r / 255.0, g / 255.0, b / 255.0, 1.0], time, (0.0, 0.0));
+            }
+            "SET_FADE_IN" => {
+                let time = number(s);
+                let [r, g, b, _] = self.fade.value();
+                self.fade.go([r, g, b, 0.0], time, (0.0, 0.0));
+            }
+            "FADE_FINISHED" => s.push(Value::bool(self.fade.done())),
+            "START_DIALOGUE" => {
+                s.pop();
+                s.push(Value::bool(!std::mem::replace(
+                    &mut self.dialogue_taken,
+                    true,
+                )));
+            }
+            "END_DIALOGUE" => self.dialogue_taken = false,
+            "RUN_TEXT" => {
+                (0..n.pops).for_each(|_| {
+                    s.pop();
+                });
+                self.speaking = LINE_SECONDS;
+            }
+            "TEXT_READ" => s.push(Value::bool(self.speaking <= 0.0)),
+            "CREATE" => {
+                let position = s.pop_vector();
+                let (sub_kind, kind) = (s.pop().bits, s.pop().bits);
+                let id = self.new_id();
+                self.things.insert(
+                    id.bits,
+                    Thing {
+                        kind,
+                        sub_kind,
+                        position,
+                        properties: BTreeMap::new(),
+                    },
+                );
+                s.push(id);
+            }
+            "THING_VALID" => {
+                let id = s.pop().bits;
+                s.push(Value::bool(self.things.contains_key(&id)));
+            }
+            "OBJECT_DELETE" => {
+                s.pop();
+                s.pop();
+                self.things.remove(&s.pop().bits);
+            }
+            "GET_POSITION" => {
+                let id = s.pop().bits;
+                s.push_vector(self.position(id));
+            }
+            "SET_POSITION" => {
+                let to = s.pop_vector();
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.position = to;
+                }
+            }
+            "GET_PROPERTY" => {
+                let (thing, property) = (s.pop().bits, s.pop().bits);
+                let value = self
+                    .things
+                    .get(&thing)
+                    .and_then(|t| t.properties.get(&property));
+                s.push(value.copied().unwrap_or(Value::ZERO));
+            }
+            "SET_PROPERTY" => {
+                let (value, thing, property) = (s.pop(), s.pop().bits, s.pop().bits);
+                if let Some(t) = self.things.get_mut(&thing) {
+                    t.properties.insert(property, value);
+                }
+            }
+            "GET_DISTANCE" => {
+                let (a, b) = (s.pop_vector(), s.pop_vector());
+                let square: f32 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
+                s.push(Value::float(square.sqrt()));
+            }
+            "RANDOM" => {
+                let (high, low) = (number(s), number(s));
+                let v = self.random(low, high);
+                s.push(Value::float(v));
+            }
+            "CREATE_TIMER" => {
+                let time = number(s);
+                let id = self.new_id();
+                self.timers.insert(id.bits, (self.clock + time, self.clock));
+                s.push(id);
+            }
+            "SET_TIMER_TIME" => {
+                let time = number(s);
+                self.timers
+                    .insert(s.pop().bits, (self.clock + time, self.clock));
+            }
+            "GET_TIMER_TIME_REMAINING" | "GET_TIMER_TIME_SINCE_SET" => {
+                let now = self.clock;
+                let (end, start) = self
+                    .timers
+                    .get(&s.pop().bits)
+                    .copied()
+                    .unwrap_or((now, now));
+                let since = n.name == "GET_TIMER_TIME_SINCE_SET";
+                s.push(Value::float(if since {
+                    now - start
+                } else {
+                    (end - now).max(0.0)
+                }));
+            }
+            _ => self.skip(id, s),
+        }
+    }
+}
+
+/// Script e mondo che avanzano insieme.
+pub struct Game<'p> {
+    pub vm: Vm<'p>,
+    pub world: World,
+    /// Tempo non ancora trasformato in turni.
+    pending: f32,
+}
+
+impl<'p> Game<'p> {
+    pub fn new(program: &'p Program, world: World) -> Self {
+        Self {
+            vm: Vm::new(program),
+            world,
+            pending: 0.0,
+        }
+    }
+
+    /// Gli script vanno a 10 turni al secondo, la telecamera segue ogni fotogramma.
+    pub fn advance(&mut self, mut dt: f32) -> Result<(), Fault> {
+        const TURN: f32 = 1.0 / TURNS_PER_SECOND;
+        while self.pending + dt >= TURN {
+            let step = TURN - self.pending;
+            self.world.advance(step);
+            self.vm.turn(&mut self.world)?;
+            dt -= step;
+            self.pending = 0.0;
+        }
+        self.pending += dt;
+        self.world.advance(dt);
+        Ok(())
+    }
+
+    /// Nessuno script ancora in corso.
+    pub fn finished(&self) -> bool {
+        self.vm.tasks().is_empty()
+    }
+}

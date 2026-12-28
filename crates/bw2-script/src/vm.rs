@@ -15,6 +15,8 @@ pub const BOOL: u32 = 6;
 /// Turni in un secondo di `SLEEP`.
 pub const TURNS_PER_SECOND: f32 = 10.0;
 const STACK_LIMIT: usize = 31;
+/// Di quanto si può superare la fine delle variabili locali.
+const OVERRUN: usize = 64;
 /// Istruzioni concesse a uno script in un turno prima di considerarlo bloccato.
 const STEP_LIMIT: usize = 1_000_000;
 
@@ -303,7 +305,14 @@ impl<'p> Vm<'p> {
         let fault = Fault::BadVariable { index, at: t.pc };
         let index = usize::try_from(index).map_err(|_| fault.clone())?;
         match index.checked_sub(t.script.var_offset as usize + 1) {
-            Some(local) => t.locals.get_mut(local),
+            // Alcuni script originali scrivono oltre la fine dei loro array.
+            Some(local) if local < t.locals.len() + OVERRUN => {
+                if local >= t.locals.len() {
+                    t.locals.resize(local + 1, Value::ZERO);
+                }
+                t.locals.get_mut(local)
+            }
+            Some(_) => None,
             None => self.globals.get_mut(index),
         }
         .ok_or(fault)

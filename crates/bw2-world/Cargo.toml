@@ -1,0 +1,7 @@
+[package]
+name = "bw2-world"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bw2-script = { path = "../bw2-script" }

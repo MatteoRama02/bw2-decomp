@@ -1,4 +1,10 @@
-use crate::{camera::Camera, render::Renderer, scene::Scene, Result};
+use crate::{
+    camera::Camera,
+    play::Show,
+    render::{Overlay, Renderer},
+    scene::Scene,
+    Result,
+};
 use glam::Vec3;
 use std::{collections::HashSet, sync::Arc, time::Instant};
 use winit::{
@@ -20,6 +26,8 @@ struct Gpu {
 
 struct App {
     scene: Option<Scene>,
+    show: Option<Show>,
+    overlay: Overlay,
     gpu: Option<Gpu>,
     camera: Camera,
     keys: HashSet<KeyCode>,
@@ -28,13 +36,15 @@ struct App {
     error: Option<String>,
 }
 
-pub fn run(scene: Scene) -> Result<()> {
+pub fn run(scene: Scene, show: Option<Show>) -> Result<()> {
     println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, trascina per guardare, Esc per uscire");
     let mut app = App {
         camera: scene
             .camera
             .map_or_else(|| Camera::overview(scene.terrain.size), Camera::from_map),
         scene: Some(scene),
+        show,
+        overlay: Overlay::default(),
         gpu: None,
         keys: HashSet::new(),
         dragging: false,
@@ -85,9 +95,27 @@ fn start(event_loop: &ActiveEventLoop, scene: Scene) -> Result<Gpu> {
 }
 
 impl App {
-    fn advance(&mut self) {
+    fn advance(&mut self) -> Result<()> {
         let dt = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
+        if let Some(show) = &mut self.show {
+            if !show.holds_camera() {
+                show.look(&self.camera);
+            }
+            show.advance(dt)?;
+            let (camera, overlay) = show.frame();
+            self.overlay = overlay;
+            let holds = show.holds_camera();
+            if show.finished() {
+                show.report();
+                self.show = None;
+                self.overlay = Overlay::default();
+            }
+            if holds {
+                self.camera = camera;
+                return Ok(());
+            }
+        }
         let axis =
             |a, b| f32::from(i8::from(self.keys.contains(&a)) - i8::from(self.keys.contains(&b)));
         let fast = if self.keys.contains(&KeyCode::ShiftLeft) {
@@ -99,10 +127,11 @@ impl App {
             + self.camera.right() * axis(KeyCode::KeyD, KeyCode::KeyA)
             + Vec3::Y * axis(KeyCode::KeyE, KeyCode::KeyQ);
         self.camera.eye += direction * 120.0 * fast * dt;
+        Ok(())
     }
 
     fn redraw(&mut self) -> Result<()> {
-        self.advance();
+        self.advance()?;
         let Some(g) = &mut self.gpu else {
             return Ok(());
         };
@@ -124,12 +153,12 @@ impl App {
             &mut encoder,
             &view,
             (g.config.width, g.config.height),
-            &self.camera,
+            (&self.camera, self.overlay),
         );
         g.queue.submit([encoder.finish()]);
         frame.present();
         // Si ridisegna solo quando serve: da fermi il consumo è quasi nullo.
-        if !self.keys.is_empty() {
+        if !self.keys.is_empty() || self.show.is_some() {
             g.window.request_redraw();
         }
         Ok(())
@@ -148,7 +177,10 @@ impl ApplicationHandler for App {
             return;
         };
         match start(event_loop, scene) {
-            Ok(g) => self.gpu = Some(g),
+            Ok(g) => {
+                self.gpu = Some(g);
+                self.last = Instant::now();
+            }
             Err(e) => {
                 self.error = Some(e.to_string());
                 event_loop.exit();

@@ -5,7 +5,12 @@ pub struct Camera {
     pub eye: Vec3,
     pub yaw: f32,
     pub pitch: f32,
+    pub roll: f32,
+    /// Campo visivo verticale, in radianti.
+    pub fov: f32,
 }
+
+const FOV: f32 = 0.9;
 
 impl Camera {
     pub fn overview(size: Vec3) -> Self {
@@ -13,6 +18,8 @@ impl Camera {
             eye: Vec3::new(size.x * 0.5, size.x * 0.42, size.z * 1.12),
             yaw: 0.0,
             pitch: -0.62,
+            roll: 0.0,
+            fov: FOV,
         }
     }
     /// Telecamera iniziale della mappa: posizione e punto osservato.
@@ -22,6 +29,18 @@ impl Camera {
             eye: Vec3::new(x, y, z),
             yaw: d.x.atan2(-d.z),
             pitch: d.y.asin(),
+            roll: 0.0,
+            fov: FOV,
+        }
+    }
+    /// Telecamera di una scena. Il campo visivo del gioco si intende orizzontale su schermo 4:3.
+    pub fn from_view(v: bw2_world::View) -> Self {
+        let ([x, y, z], [tx, ty, tz]) = (v.eye, v.focus);
+        let half = (v.lens.clamp(1.0, 170.0).to_radians() / 2.0).tan();
+        Self {
+            roll: v.roll.to_radians(),
+            fov: 2.0 * (half * 0.75).atan(),
+            ..Self::from_map([x, y, z, tx, ty, tz])
         }
     }
     pub fn forward(&self) -> Vec3 {
@@ -37,7 +56,8 @@ impl Camera {
         self.pitch = (self.pitch + dy).clamp(-1.5, 1.5);
     }
     pub fn matrix(&self, aspect: f32) -> Mat4 {
-        Mat4::perspective_infinite_reverse_rh(0.9, aspect, 0.5)
+        Mat4::perspective_infinite_reverse_rh(self.fov, aspect, 0.5)
+            * Mat4::from_rotation_z(self.roll)
             * Mat4::look_to_rh(self.eye, self.forward(), Vec3::Y)
     }
 }

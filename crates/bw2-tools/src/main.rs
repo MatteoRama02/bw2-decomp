@@ -1,5 +1,4 @@
 mod assets;
-mod natives;
 mod run;
 
 use bw2_script::{disassemble, Opcode, Program};

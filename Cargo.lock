@@ -176,6 +176,7 @@ version = "0.1.0"
 dependencies = [
  "bw2-formats",
  "bw2-script",
+ "bw2-world",
  "png",
 ]
 
@@ -184,12 +185,21 @@ name = "bw2-viewer"
 version = "0.1.0"
 dependencies = [
  "bw2-formats",
+ "bw2-script",
+ "bw2-world",
  "bytemuck",
  "glam",
  "png",
  "pollster",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "bw2-world"
+version = "0.1.0"
+dependencies = [
+ "bw2-script",
 ]
 
 [[package]]

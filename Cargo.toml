@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bw2-script", "crates/bw2-formats", "crates/bw2-viewer", "crates/bw2-tools"]
+members = ["crates/bw2-script", "crates/bw2-formats", "crates/bw2-world", "crates/bw2-viewer", "crates/bw2-tools"]
 
 [workspace.package]
 version = "0.1.0"

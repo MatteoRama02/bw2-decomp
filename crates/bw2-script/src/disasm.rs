@@ -24,7 +24,10 @@ fn variable(p: &Program, s: Option<&Script>, index: i64) -> String {
 fn operand(p: &Program, s: Option<&Script>, i: &Instruction) -> String {
     match i.opcode {
         _ if is_target(i) => format!("L{}", i.operand),
-        Opcode::Call => format!("native#{}", i.operand),
+        Opcode::Call => crate::native(i.operand).map_or_else(
+            || format!("native#{}", i.operand),
+            |n| format!("{}#{}", n.name, i.operand),
+        ),
         Opcode::Run => p
             .scripts
             // Posizione nel file a partire da 1, non identificativo.

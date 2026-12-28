@@ -120,6 +120,8 @@ mod tests {
             eye: Vec3::ZERO,
             yaw: 0.0,
             pitch: 0.0,
+            roll: 0.0,
+            fov: 0.9,
         };
         let m = cam.matrix(1.5);
         let at = |c: Vec3| Chunk {

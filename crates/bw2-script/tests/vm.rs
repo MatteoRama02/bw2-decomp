@@ -196,7 +196,7 @@ fn handler_runs_every_turn_and_can_break_out() {
 fn faults_are_reported() {
     let p = program(vec![
         ("loop", 0, 0, vec![(Jump, 2, 1, 0)]),
-        ("var", 0, 0, vec![(Push, 2, 7, f(50.0))]),
+        ("var", 0, 0, vec![(Push, 2, 7, f(500.0))]),
         ("op", 0, 0, vec![(Power, 1, 2, 0)]),
     ]);
     let fault = |name| {
@@ -210,7 +210,7 @@ fn faults_are_reported() {
             script: "loop".into()
         }
     );
-    assert_eq!(fault("var"), Fault::BadVariable { index: 50, at: 1 });
+    assert_eq!(fault("var"), Fault::BadVariable { index: 500, at: 1 });
     assert_eq!(
         fault("op"),
         Fault::Unsupported {

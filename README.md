@@ -2,7 +2,7 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset ed esplorare le isole in 3D.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset ed esplorare le isole in 3D e rivedere i movimenti di telecamera di alcune scene.
 
 ## Stato
 
@@ -10,8 +10,9 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 |---|---|
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
-| Macchina virtuale che esegue gli script | Funziona a secco: le funzioni del gioco non esistono ancora |
-| Nomi e comportamento delle funzioni native | Da fare |
+| Macchina virtuale che esegue gli script | Funziona |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 40 realizzate su 1.106 (telecamera, dissolvenze, timer, dialoghi senza audio) |
+| Scene del gioco nel visualizzatore | La telecamera segue lo script; personaggi, effetti e audio mancano |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
 | Modelli statici `.bwm` | 676 su 679 leggibili |
@@ -36,7 +37,7 @@ cargo build --release
 # Produce un listato leggibile
 ./target/release/bw2-tools disasm percorso/Land1.chl Land1.txt
 
-# Esegue a secco uno script, oppure tutti quelli senza parametri
+# Prova uno script senza grafica, oppure tutti quelli senza parametri
 ./target/release/bw2-tools run percorso/Land1.chl
 
 # Elenca o estrae i file dell'archivio il cui nome contiene un testo
@@ -48,6 +49,9 @@ cargo build --release
 
 # Esplora un'isola in 3D
 ./target/release/bw2-viewer percorso/Land1.ter
+
+# Guarda una scena: l'arrivo sulla quarta isola
+./target/release/bw2-viewer percorso/Land4.ter --play percorso/Land4.chl Land4Intro
 ```
 
 Gli script `.chl` si trovano in `Scripts/BW2`, l'archivio in `Data` e i terreni in `Data/landscape/BW2`, nella cartella del gioco installato.
@@ -68,7 +72,7 @@ Interi a 32 bit little-endian, stringhe terminate da zero. Le sezioni sono in qu
 1. Firma `LHVM` e versione (`12`).
 2. Nomi delle variabili globali.
 3. Istruzioni da 20 byte: opcode, accesso, tipo, operando, riga del sorgente.
-4. Identificatori degli script ad avvio automatico.
+4. Script ad avvio automatico, per posizione nel file.
 5. Script: nome, file sorgente, tipo, offset delle variabili, locali, ingresso, parametri, id.
 6. Blocco dati con le stringhe.
 7. Tabella di 512 riferimenti, più un contatore.
@@ -76,9 +80,11 @@ Interi a 32 bit little-endian, stringhe terminate da zero. Le sezioni sono in qu
 
 `RUN` indica gli script per posizione nel file, a partire da 1, e non per identificativo. I salti con accesso 1 vanno all'indietro e cedono il turno; `SLEEP` conta 10 turni al secondo; la pila tiene 31 valori.
 
-La semantica viene dai gestori di `ScriptLibraryR.dll`. Come controprova, la profondità della pila deve tornare in ogni punto del codice: su 795 script distinti non ci sono contraddizioni, escluse le funzioni native 145 e 155, il cui effetto non è costante o non è ancora capito.
+La semantica viene dai gestori di `ScriptLibraryR.dll`. Come controprova, la profondità della pila deve tornare in ogni punto del codice: su 795 script distinti non ci sono contraddizioni.
 
-Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libreria. Chiude i cicli con contatore; che non ceda il turno è un'ipotesi. Le funzioni native sono note solo per numero e per l'effetto sulla pila.
+Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libreria. Chiude i cicli con contatore; che non ceda il turno è un'ipotesi.
+
+Nomi, argomenti e risultati delle funzioni native vengono dalla documentazione della comunità, [openblack/bw2-modding](https://github.com/openblack/bw2-modding). Il bilancio della pila la conferma in modo indipendente: di 354 funzioni determinabili dagli script ne differiscono tre (15, 46 e 852), corrette in `natives.rs`. Cosa fa ogni funzione non è invece documentato: `bw2-world` lo ricostruisce da come la usano gli script. Curve della telecamera, campo visivo e durata delle battute sono quindi approssimazioni.
 
 ## Archivio e terreni
 

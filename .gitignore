@@ -7,3 +7,4 @@ target/
 *.ter
 *.bwm
 *.dds
+.DS_Store

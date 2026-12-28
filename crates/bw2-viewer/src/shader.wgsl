@@ -1,4 +1,4 @@
-struct Globals { view_proj: mat4x4<f32>, eye: vec4<f32>, water: vec4<f32> };
+struct Globals { view_proj: mat4x4<f32>, eye: vec4<f32>, water: vec4<f32>, fade: vec4<f32> };
 @group(0) @binding(0) var<uniform> g: Globals;
 
 const SUN = vec3<f32>(0.48, 0.72, 0.50);
@@ -80,4 +80,17 @@ fn fog(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 }
 @fragment fn seabed_fs(i: Out) -> @location(0) vec4<f32> {
     return vec4(fog(i.colour, i.world), 1.0);
+}
+
+// Sopra a tutto: dissolvenza e bande da film (fade.a e l'altezza delle bande in eye.w).
+@vertex fn overlay_vs(@builtin(vertex_index) i: u32) -> Out {
+    let uv = vec2(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
+    var o: Out;
+    o.clip = vec4(uv, 1.0, 1.0);
+    o.world = vec3(uv, 0.0); o.normal = vec3(0.0); o.colour = vec3(0.0);
+    return o;
+}
+@fragment fn overlay_fs(i: Out) -> @location(0) vec4<f32> {
+    if (abs(i.world.y) > 1.0 - g.eye.w) { return vec4(0.0, 0.0, 0.0, 1.0); }
+    return g.fade;
 }

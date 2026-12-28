@@ -2,9 +2,11 @@
 //! Struttura ricavata dal loader in ScriptLibraryR.dll (0x1000f680).
 
 mod disasm;
+mod natives;
 mod opcode;
 pub mod vm;
 pub use disasm::disassemble;
+pub use natives::{native, Native, VARIABLE};
 pub use opcode::Opcode;
 
 use std::fmt;

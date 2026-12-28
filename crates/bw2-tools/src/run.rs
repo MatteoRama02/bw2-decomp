@@ -1,25 +1,8 @@
-//! Prova a secco degli script: le funzioni del gioco non esistono ancora e restituiscono zero.
+//! Prova degli script senza grafica: le funzioni del gioco non ancora realizzate restituiscono zero.
 
-use crate::natives::effect;
-use bw2_script::{
-    vm::{Host, Stack, Value, Vm},
-    Program,
-};
+use bw2_script::{native, vm::TURNS_PER_SECOND, Program};
+use bw2_world::{Game, World};
 use std::{collections::BTreeMap, error::Error, fs};
-
-#[derive(Default)]
-struct DryRun(BTreeMap<u32, u32>);
-
-impl Host for DryRun {
-    fn call(&mut self, native: u32, stack: &mut Stack) {
-        *self.0.entry(native).or_default() += 1;
-        let n = effect(native);
-        (n..0).for_each(|_| {
-            stack.pop();
-        });
-        (0..n).for_each(|_| stack.push(Value::ZERO));
-    }
-}
 
 /// Esegue uno script, oppure uno alla volta tutti quelli senza parametri.
 pub fn run(path: &str, script: Option<&str>, turns: u32) -> Result<(), Box<dyn Error>> {
@@ -33,24 +16,33 @@ pub fn run(path: &str, script: Option<&str>, turns: u32) -> Result<(), Box<dyn E
             .map(|s| s.name.as_str())
             .collect(),
     };
-    let (mut ended, mut faults, mut host) = (0, 0, DryRun::default());
+    let (mut ended, mut faults, mut missing) = (0, 0, BTreeMap::<u32, u32>::new());
     for name in &names {
-        let mut vm = Vm::new(&program);
-        vm.start(name, &[])
+        let mut game = Game::new(&program, World::new([0.0; 3], [0.0, 0.0, 1.0]));
+        game.vm
+            .start(name, &[])
             .ok_or_else(|| format!("script {name} assente"))?;
-        let result = (0..turns).try_for_each(|_| vm.turn(&mut host));
+        let result = (0..turns).try_for_each(|_| game.advance(1.0 / TURNS_PER_SECOND));
+        for (id, n) in &game.world.missing {
+            *missing.entry(*id).or_default() += n;
+        }
         if let Err(e) = result {
             faults += 1;
             println!("  {name}: {e}");
-        } else if vm.tasks().is_empty() {
+        } else if game.vm.tasks().is_empty() {
             ended += 1;
         } else if script.is_some() {
-            vm.tasks()
+            game.vm
+                .tasks()
                 .iter()
                 .for_each(|t| println!("  in corso: {}", t.script.name));
         }
     }
-    let calls: u32 = host.0.values().sum();
-    println!("{path}: {} script per {turns} turni, {ended} conclusi, {faults} errori, {calls} chiamate a {} funzioni", names.len(), host.0.len());
+    println!("{path}: {} script per {turns} turni, {ended} conclusi, {faults} errori, {} funzioni mancanti", names.len(), missing.len());
+    if script.is_some() {
+        for (id, n) in missing {
+            println!("  manca {} (x{n})", native(id).map_or("?", |n| n.name));
+        }
+    }
     Ok(())
 }

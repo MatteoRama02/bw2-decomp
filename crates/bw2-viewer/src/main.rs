@@ -7,6 +7,7 @@ mod scene;
 mod texture;
 mod window;
 
+use bw2_formats::terrain::Terrain;
 use camera::Camera;
 use render::Renderer;
 use scene::Scene;
@@ -112,7 +113,13 @@ fn run() -> Result<()> {
             };
             screenshot(scene, camera, output)
         }
-        _ => Err("uso: bw2-viewer FILE.ter [--screenshot | --screenshot-start USCITA.png]".into()),
+        [file, "--screenshot-at", x, z, output] => {
+            let (x, z): (f32, f32) = (x.parse()?, z.parse()?);
+            let ground = Terrain::parse(&fs::read(file)?)?.elevation_at(x, z);
+            let camera = Camera::from_map([x - 55.0, ground + 50.0, z - 55.0, x, ground, z]);
+            screenshot(Scene::load(file)?, camera, output)
+        }
+        _ => Err("uso: bw2-viewer FILE.ter [--screenshot | --screenshot-start | --screenshot-at X Z] [USCITA.png]".into()),
     }
 }
 

@@ -14,8 +14,8 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 | Nomi e comportamento delle funzioni native | Da fare |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
-| Modelli statici `.bwm` | 669 su 679 leggibili |
-| Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno; mancano gli edifici |
+| Modelli statici `.bwm` | 676 su 679 leggibili |
+| Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, edifici e rocce; mancano mura fra le torri, porte, campi e pochi altri oggetti |
 | Modelli animati, audio | Da fare |
 | Fisica, regole di gioco, IA della creatura | Da fare |
 
@@ -81,9 +81,11 @@ I `.ter` sono contenitori `LiOnHeAd`: blocchi con nome (32 byte), dimensione e c
 
 Ogni livello ha texture di dettaglio, matrice di proiezione, colore e peso per cella. Il livello 0 è la base, gli altri si sovrappongono secondo il peso.
 
-I `.bwe` sono testo: un comando per riga, per esempio `CREATE_TREE` con posizione, specie, rotazione in radianti e scala. In `CREATE_NAMED_FEATURE` rotazione e scala sono invece in millesimi.
+I `.bwe` sono testo: un comando per riga, per esempio `CREATE_TREE` con posizione, specie, rotazione in radianti e scala. In `CREATE_NAMED_FEATURE` rotazione e scala sono invece in millesimi, come in `CREATE_BUILDING`, dove il nono argomento è l'avanzamento dei lavori.
 
-I `.bwm` contengono un solo blocco `MODEL`: intestazione, materiali (448 byte), mesh (220), gruppi di triangoli (32), dichiarazione dei vertici (136), poi vertici e indici a 16 bit. Negli alberi la prima mesh è quella dettagliata, la seconda quella leggera, l'ultima l'ombra.
+La tabella fra nomi come `GREEK_ABODE_A` e i modelli non è in un file leggibile: `names.rs` la ricostruisce dai nomi dei file, quindi qualche abbinamento può essere sbagliato.
+
+I `.bwm` contengono un solo blocco `MODEL`: intestazione, materiali (448 byte), mesh (220), gruppi di triangoli (32), dichiarazione dei vertici (136), poi vertici e indici a 16 bit. Negli alberi la prima mesh è quella dettagliata, la seconda quella leggera, l'ultima l'ombra. La versione 5 è uguale alla 6, ma senza la dichiarazione dei vertici.
 
 ## Perché non è una decompilazione completa
 

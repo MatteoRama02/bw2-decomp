@@ -2,9 +2,10 @@ use crate::{ground::Splat, mesh::Mesh, Result};
 use bw2_formats::{
     archive::{Archive, Entry},
     map::Map,
-    model::{Model, Vertex},
+    model::{self, Model, Vertex},
     terrain::Terrain,
 };
+use glam::Vec3;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -17,9 +18,17 @@ use std::{
 pub struct Part {
     pub indices: Range<u32>,
     pub texture: String,
-    /// Foglie e simili: i pixel trasparenti vengono scartati.
-    pub cutout: bool,
+    pub surface: Surface,
     pub range: Detail,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Solid,
+    /// Foglie e simili: i pixel trasparenti vengono scartati.
+    Cutout,
+    /// Cortili: sfumati sul terreno, dopo tutto il resto.
+    Blend,
 }
 
 /// A quale distanza va disegnata una parte.
@@ -56,6 +65,50 @@ fn by_name(archive: &Archive<File>) -> HashMap<String, Entry> {
         .iter()
         .map(|e| (file_name(&e.name), e.clone()))
         .collect()
+}
+
+/// Sceglie le mesh da disegnare: niente collisioni né ombre, e se le prime due hanno la
+/// stessa forma sono i livelli di dettaglio da vicino e da lontano.
+fn select_meshes(model: &Model) -> Vec<(&model::Mesh, Detail)> {
+    let is_tree = |m: &model::Mesh| {
+        m.parts.iter().any(|p| {
+            model.materials[p.material]
+                .kind
+                .eq_ignore_ascii_case("_tree_")
+        })
+    };
+    if model.meshes.first().is_some_and(is_tree) {
+        return match model.meshes.get(1) {
+            Some(far) if is_tree(far) => vec![(&model.meshes[0], Detail::Near), (far, Detail::Far)],
+            _ => vec![(&model.meshes[0], Detail::Always)],
+        };
+    }
+    let size = |m: &model::Mesh| m.parts.iter().map(|p| p.indices.len()).sum::<usize>();
+    let bounds = |m: &model::Mesh| {
+        m.parts
+            .iter()
+            .flat_map(|p| &model.indices[p.indices.start as usize..p.indices.end as usize])
+            .map(|&i| Vec3::from(model.vertices[usize::from(i)].position))
+            .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)))
+    };
+    let shown: Vec<_> = model
+        .meshes
+        .iter()
+        .filter(|m| {
+            m.parts
+                .iter()
+                .any(|p| !p.indices.is_empty() && !model.materials[p.material].diffuse.is_empty())
+        })
+        .collect();
+    let same_shape = |a, b| {
+        let ((al, ah), (bl, bh)) = (bounds(a), bounds(b));
+        let tolerance = (ah - al).length() * 0.2;
+        size(b) < size(a) && al.distance(bl) < tolerance && ah.distance(bh) < tolerance
+    };
+    match shown[..] {
+        [near, far, ..] if same_shape(near, far) => vec![(near, Detail::Near), (far, Detail::Far)],
+        _ => shown.into_iter().map(|m| (m, Detail::Always)).collect(),
+    }
 }
 
 impl Scene {
@@ -125,30 +178,25 @@ impl Scene {
                 missing.push(name);
                 continue;
             };
-            let model = Model::parse(&archive.read(entry)?).map_err(|e| format!("{name}: {e}"))?;
-            let mut parts = Vec::new();
-            // Alberi: mesh dettagliata, mesh leggera, poi la sagoma per l'ombra.
-            let is_tree = |i: usize| {
-                model.meshes.get(i).is_some_and(|m| {
-                    m.parts.iter().any(|p| {
-                        model.materials[p.material]
-                            .kind
-                            .eq_ignore_ascii_case("_tree_")
-                    })
-                })
-            };
-            let selected = model.meshes.iter().enumerate().filter_map(|(i, mesh)| {
-                match (is_tree(0), is_tree(1), i) {
-                    (false, _, _) => Some((mesh, Detail::Always)),
-                    (true, false, 0) => Some((mesh, Detail::Always)),
-                    (true, true, 0) => Some((mesh, Detail::Near)),
-                    (true, true, 1) => Some((mesh, Detail::Far)),
-                    _ => None,
+            let model = match Model::parse(&archive.read(entry)?) {
+                Ok(model) => model,
+                Err(e) => {
+                    eprintln!("{name} non letto: {e}");
+                    continue;
                 }
-            });
-            for (part, range) in selected.flat_map(|(m, r)| m.parts.iter().map(move |p| (p, r))) {
+            };
+            let mut parts = Vec::new();
+            let selected = select_meshes(&model);
+            for (part, range) in selected
+                .into_iter()
+                .flat_map(|(m, r)| m.parts.iter().map(move |p| (p, r)))
+            {
                 let material = &model.materials[part.material];
                 let texture = material.diffuse.to_lowercase();
+                // Collisioni, e rampicanti che compaiono solo nelle città malvagie.
+                if texture.is_empty() || texture.contains("_evil_") {
+                    continue;
+                }
                 if let (false, Some(e)) =
                     (self.textures.contains_key(&texture), index.get(&texture))
                 {
@@ -159,7 +207,11 @@ impl Scene {
                     range,
                     indices: part.indices.clone(),
                     texture,
-                    cutout: ["_tree_", "_plants_", "_vines_"].contains(&kind.as_str()),
+                    surface: match kind.as_str() {
+                        "_tree_" | "_plants_" | "_vines_" => Surface::Cutout,
+                        "_yard_" => Surface::Blend,
+                        _ => Surface::Solid,
+                    },
                 });
             }
             placed += instances.len();
@@ -170,7 +222,13 @@ impl Scene {
                 instances,
             });
         }
-        println!("{placed} oggetti posati, {} edifici e massi non ancora supportati, {} modelli mancanti {missing:?}", map.unresolved, missing.len());
+        println!(
+            "{placed} oggetti posati, {} senza modello noto, modelli assenti: {missing:?}",
+            map.unresolved.values().sum::<usize>()
+        );
+        for (name, n) in &map.unresolved {
+            println!("  sconosciuto: {name} ({n})");
+        }
         Ok(())
     }
 }

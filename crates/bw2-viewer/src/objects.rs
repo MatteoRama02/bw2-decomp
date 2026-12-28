@@ -1,7 +1,7 @@
 use crate::{
     mesh::visible,
     render::{DEPTH, SAMPLES},
-    scene::{Batch, Detail},
+    scene::{Batch, Detail, Surface},
     texture,
 };
 use glam::{Mat4, Vec3};
@@ -21,13 +21,13 @@ struct Draw {
     indices: wgpu::Buffer,
     instances: wgpu::Buffer,
     count: u32,
-    /// Triangoli, texture, ritaglio della trasparenza.
-    parts: Vec<(Range<u32>, wgpu::BindGroup, bool, Detail)>,
+    parts: Vec<(Range<u32>, wgpu::BindGroup, Surface, Detail)>,
 }
 
 pub struct Objects {
     solid: wgpu::RenderPipeline,
     cutout: wgpu::RenderPipeline,
+    blend: wgpu::RenderPipeline,
     draws: Vec<Draw>,
 }
 
@@ -115,7 +115,7 @@ impl Objects {
                 attributes: &per_instance,
             },
         ];
-        let pipeline = |fragment| {
+        let pipeline = |fragment, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
                 layout: Some(&pl),
@@ -128,10 +128,15 @@ impl Objects {
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
-                    depth_write_enabled: true,
+                    depth_write_enabled: blend.is_none(),
                     depth_compare: wgpu::CompareFunction::Greater,
                     stencil: Default::default(),
-                    bias: Default::default(),
+                    // Profondità invertita: un valore positivo avvicina i cortili a chi guarda.
+                    bias: wgpu::DepthBiasState {
+                        constant: if blend.is_some() { 16 } else { 0 },
+                        slope_scale: if blend.is_some() { 1.0 } else { 0.0 },
+                        clamp: 0.0,
+                    },
                 }),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
@@ -141,7 +146,11 @@ impl Objects {
                     module: shader,
                     entry_point: Some(fragment),
                     compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 multiview: None,
                 cache: None,
@@ -191,7 +200,7 @@ impl Objects {
                             (
                                 p.indices.clone(),
                                 textures.get(p.texture.as_str()).unwrap_or(&missing).clone(),
-                                p.cutout,
+                                p.surface,
                                 p.range,
                             )
                         })
@@ -200,8 +209,9 @@ impl Objects {
             })
             .collect();
         Self {
-            solid: pipeline("object_fs"),
-            cutout: pipeline("cutout_fs"),
+            solid: pipeline("object_fs", None),
+            cutout: pipeline("cutout_fs", None),
+            blend: pipeline("blend_fs", Some(wgpu::BlendState::ALPHA_BLENDING)),
             draws,
         }
     }
@@ -234,11 +244,19 @@ impl Objects {
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_parts(pass, false);
+        self.draw_parts(pass, true);
+    }
+
+    fn draw_parts(&self, pass: &mut wgpu::RenderPass<'_>, blended: bool) {
         for d in self.draws.iter().filter(|d| d.count > 0) {
             pass.set_vertex_buffer(0, d.vertices.slice(..));
             pass.set_vertex_buffer(1, d.instances.slice(..));
             pass.set_index_buffer(d.indices.slice(..), wgpu::IndexFormat::Uint16);
-            for (triangles, texture, cutout, detail) in &d.parts {
+            for (triangles, texture, surface, detail) in &d.parts {
+                if (*surface == Surface::Blend) != blended {
+                    continue;
+                }
                 let instances = match detail {
                     Detail::Always => 0..d.count,
                     Detail::Near => 0..d.near,
@@ -247,7 +265,11 @@ impl Objects {
                 if instances.is_empty() {
                     continue;
                 }
-                pass.set_pipeline(if *cutout { &self.cutout } else { &self.solid });
+                pass.set_pipeline(match surface {
+                    Surface::Solid => &self.solid,
+                    Surface::Cutout => &self.cutout,
+                    Surface::Blend => &self.blend,
+                });
                 pass.set_bind_group(1, texture, &[]);
                 pass.draw_indexed(triangles.clone(), 0, instances);
             }

@@ -1,4 +1,4 @@
-//! Modelli statici `.bwm` (versione 6, tipo 2). Quelli animati (tipo 3) non sono ancora supportati.
+//! Modelli statici `.bwm` (versioni 5 e 6, tipo 2). Quelli animati (tipo 3) non sono ancora supportati.
 
 use crate::{container, fixed_name, u32_at, Error};
 use std::ops::Range;
@@ -58,7 +58,8 @@ impl Model {
             .ok_or_else(|| Error::Invalid("blocco MODEL assente".into()))?;
         let u = |at| u32_at(d, at).ok_or(Error::Truncated("modello"));
         let n = |at| u(at).map(|v| v as usize);
-        if u(0)? != MAGIC || u(4)? != 6 {
+        let version = u(4)?;
+        if u(0)? != MAGIC || !(5..=6).contains(&version) {
             return Err(Error::Invalid("versione del modello".into()));
         }
         if u(132)? != 2 {
@@ -109,13 +110,17 @@ impl Model {
                 parts,
             });
         }
-        // Dichiarazione: numero di elementi, poi coppie (uso, tipo).
-        let decl = header_end
-            .checked_sub(136)
-            .ok_or(Error::Truncated("modello"))?;
-        let mut kinds = Vec::new();
-        for i in 0..n(decl)?.min(16) {
-            kinds.push((u(decl + 4 + i * 8)?, u(decl + 8 + i * 8)?));
+        // Dichiarazione: numero di elementi, poi coppie (uso, tipo). Nella versione 5 non c'è
+        // e il formato è sempre posizione, normale, coordinate della texture.
+        let mut kinds = vec![(0, 2), (1, 2), (2, 1)];
+        if version == 6 {
+            let decl = header_end
+                .checked_sub(136)
+                .ok_or(Error::Truncated("modello"))?;
+            kinds.clear();
+            for i in 0..n(decl)?.min(16) {
+                kinds.push((u(decl + 4 + i * 8)?, u(decl + 8 + i * 8)?));
+            }
         }
         if !kinds.starts_with(&[(0, 2), (1, 2), (2, 1)]) || kinds[3..].iter().any(|&k| k != (2, 1))
         {

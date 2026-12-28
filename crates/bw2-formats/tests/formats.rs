@@ -75,7 +75,10 @@ fn container_and_terrain_reject_garbage() {
 fn map_objects_and_units() {
     use bw2_formats::map::{Map, Object};
     let m = Map::parse("START_CAMERA_POS(1, 2, 3, 4, 5, 6)\r\nCREATE_TREE(0, \"10.5,20\", \"Big Palm Tree\", 0, 3.5, 0.9, 1.0)\r\n\
-        CREATE_NAMED_FEATURE(\"1,2\", \"M_Urn\", 1500, 1200, 0)\nCREATE_TREE(0, rotto\nCREATE_TREE(0, \"x\", \"Olive\", 0, 1, 1, 1)\nCREATE_BUILDING(0)");
+        CREATE_NAMED_FEATURE(\"1,2\", \"M_Urn\", 1500, 1200, 0)\nCREATE_TREE(0, rotto\nCREATE_TREE(0, \"x\", \"Olive\", 0, 1, 1, 1)\nCREATE_BUILDING(0)\n\
+        CREATE_BUILDING(0, \"5,6\", \"AZTEC_ABODE_A\", 2000, 500, 0, 0, 0, 1.0, 0)\n\
+        CREATE_BUILDING(0, \"5,6\", \"AZTEC_ABODE_A\", 2000, 500, 0, 0, 0, 0.01, 0)\n\
+        CREATE_MOBILE_STATIC(\"1,1\", \"Boh\", 0, 0, 1, 0, 1)");
     let o = |model: &str, x, z, rotation, scale| Object {
         model: model.into(),
         x,
@@ -87,12 +90,16 @@ fn map_objects_and_units() {
         m.objects,
         [
             o("m_tree_bigpalm", 10.5, 20.0, 3.5, 0.9),
-            o("m_urn", 1.0, 2.0, 1.5, 1.2)
+            o("m_urn", 1.0, 2.0, 1.5, 1.2),
+            o("m_aztecabodea", 5.0, 6.0, 2.0, 0.5)
         ]
     );
     assert_eq!(
         (m.camera, m.unresolved),
-        (Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 1)
+        (
+            Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            [("Boh".to_owned(), 1)].into()
+        )
     );
 }
 

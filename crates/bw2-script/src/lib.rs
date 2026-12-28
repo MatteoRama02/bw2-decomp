@@ -3,6 +3,7 @@
 
 mod disasm;
 mod opcode;
+pub mod vm;
 pub use disasm::disassemble;
 pub use opcode::Opcode;
 

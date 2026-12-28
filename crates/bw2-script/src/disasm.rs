@@ -27,8 +27,8 @@ fn operand(p: &Program, s: Option<&Script>, i: &Instruction) -> String {
         Opcode::Call => format!("native#{}", i.operand),
         Opcode::Run => p
             .scripts
-            .iter()
-            .find(|s| s.id == i.operand)
+            // Posizione nel file a partire da 1, non identificativo.
+            .get((i.operand as usize).wrapping_sub(1))
             .map_or_else(|| format!("script#{}", i.operand), |s| s.name.clone()),
         // POP usa un indice intero, PUSH lo stesso indice codificato come f32.
         Opcode::Pop if i.access == 2 => variable(p, s, i64::from(i.operand)),

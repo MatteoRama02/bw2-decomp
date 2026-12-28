@@ -10,7 +10,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 |---|---|
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
-| Macchina virtuale che esegue gli script | Da fare |
+| Macchina virtuale che esegue gli script | Funziona a secco: le funzioni del gioco non esistono ancora |
 | Nomi e comportamento delle funzioni native | Da fare |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
@@ -35,6 +35,9 @@ cargo build --release
 
 # Produce un listato leggibile
 ./target/release/bw2-tools disasm percorso/Land1.chl Land1.txt
+
+# Esegue a secco uno script, oppure tutti quelli senza parametri
+./target/release/bw2-tools run percorso/Land1.chl
 
 # Elenca o estrae i file dell'archivio il cui nome contiene un testo
 ./target/release/bw2-tools list percorso/Everything.stuff
@@ -71,7 +74,11 @@ Interi a 32 bit little-endian, stringhe terminate da zero. Le sezioni sono in qu
 7. Tabella di 512 riferimenti, più un contatore.
 8. Valori delle variabili globali.
 
-Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libreria degli script, e le funzioni native sono note solo per numero.
+`RUN` indica gli script per posizione nel file, a partire da 1, e non per identificativo. I salti con accesso 1 vanno all'indietro e cedono il turno; `SLEEP` conta 10 turni al secondo; la pila tiene 31 valori.
+
+La semantica viene dai gestori di `ScriptLibraryR.dll`. Come controprova, la profondità della pila deve tornare in ogni punto del codice: su 795 script distinti non ci sono contraddizioni, escluse le funzioni native 145 e 155, il cui effetto non è costante o non è ancora capito.
+
+Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libreria. Chiude i cicli con contatore; che non ceda il turno è un'ipotesi. Le funzioni native sono note solo per numero e per l'effetto sulla pila.
 
 ## Archivio e terreni
 

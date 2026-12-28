@@ -1,4 +1,6 @@
 mod assets;
+mod natives;
+mod run;
 
 use bw2_script::{disassemble, Opcode, Program};
 use std::{collections::BTreeMap, env, error::Error, fs, path::Path, process::ExitCode};
@@ -6,6 +8,7 @@ use std::{collections::BTreeMap, env, error::Error, fs, path::Path, process::Exi
 const USAGE: &str = "uso:
   bw2-tools check FILE.chl...
   bw2-tools disasm FILE.chl USCITA.txt
+  bw2-tools run FILE.chl [SCRIPT]
   bw2-tools list Everything.stuff
   bw2-tools extract Everything.stuff FILTRO CARTELLA
   bw2-tools model FILE.bwm...
@@ -29,11 +32,11 @@ fn check(path: &Path) -> Result<(), Box<dyn Error>> {
             ) && i.operand >= len
         })
         .count();
-    let ids: std::collections::HashSet<u32> = p.scripts.iter().map(|s| s.id).collect();
+    let scripts = 1..=p.scripts.len() as u32;
     let bad_run = p
         .code
         .iter()
-        .filter(|i| i.opcode == Opcode::Run && !ids.contains(&i.operand))
+        .filter(|i| i.opcode == Opcode::Run && !scripts.contains(&i.operand))
         .count();
     let unresolved = disassemble(&p).matches("var[").count();
     let mut natives = BTreeMap::new();
@@ -58,6 +61,8 @@ fn main() -> ExitCode {
                 fs::write(output, disassemble(&p))?;
                 Ok(())
             })(),
+            ["run", file] => run::run(file, None, 600),
+            ["run", file, script] => run::run(file, Some(script), 600),
             ["list", archive] => assets::list(archive),
             ["extract", archive, filter, output] => assets::extract(archive, filter, output),
             ["model", ref files @ ..] if !files.is_empty() => assets::models(files),

@@ -186,6 +186,13 @@ impl<'p> Vm<'p> {
         vm
     }
 
+    /// Cambia una variabile globale; falso se il programma non ce l'ha.
+    pub fn set_global(&mut self, name: &str, value: Value) -> bool {
+        // La posizione zero non è usata.
+        let at = self.program.globals.iter().position(|g| g == name);
+        at.map(|i| self.globals[i + 1] = value).is_some()
+    }
+
     pub fn tasks(&self) -> &[Task<'p>] {
         &self.tasks
     }

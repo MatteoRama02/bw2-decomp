@@ -208,13 +208,19 @@ fn try_hand(scene: Scene, (x, z): (f32, f32), seconds: f32, output: &str) -> Res
 }
 
 /// Una mossa di prova: istante, punto in cui premere e punto in cui lasciare.
+#[derive(Clone)]
 struct Move {
     at: f32,
     from: [f32; 2],
     to: [f32; 2],
+    /// Cerca la persona più vicina al punto di partenza.
+    seek: bool,
+    /// Lascia mentre la mano si muove ancora.
+    throw: bool,
 }
 
-/// Mosse come `12:968,1508` (un clic) o `40:967,1521>940,1540` (prendi e porta), separate da spazi.
+/// Mosse separate da spazi: `12:968,1508` è un clic, `40:967,1521>940,1540` prende e porta,
+/// `40:967,1521>>940,1540` prende e lancia, `40:~967,1521>940,1540` prende chi è più vicino.
 fn moves(text: &str) -> Result<Vec<Move>> {
     let point = |t: &str| -> Result<[f32; 2]> {
         let (x, z) = t.split_once(',').ok_or("punto senza virgola")?;
@@ -225,8 +231,10 @@ fn moves(text: &str) -> Result<Vec<Move>> {
         let (from, to) = path.split_once('>').unwrap_or((path, path));
         Ok(Move {
             at: at.parse()?,
-            from: point(from)?,
-            to: point(to)?,
+            from: point(from.trim_start_matches('~'))?,
+            seek: from.starts_with('~'),
+            to: point(to.trim_start_matches(['>', '~']))?,
+            throw: to.starts_with('>'),
         })
     };
     text.split_whitespace().map(one).collect()
@@ -244,6 +252,8 @@ fn rehearse(
     const PRESS: f32 = 0.5;
     const CARRY: f32 = 1.5;
     const RELEASE: f32 = 2.5;
+    // Chi lancia dà un colpo più rapido.
+    const FLICK: f32 = 0.6;
     const DT: f32 = 1.0 / 60.0;
     let ground = scene.ground.clone();
     let solids = solids::Solids::new(&scene.batches, hand::movable);
@@ -264,12 +274,23 @@ fn rehearse(
     let mut stage = Stage::new(scene)?;
     let mut frame = (free, Extras::default());
     let (mut said, mut listed) = (None, None);
+    let mut found = [0.0; 2];
     for i in 0..(seconds / DT) as u32 {
         let now = i as f32 * DT;
         let filmed = show.holds_camera();
-        let turn = moves.iter().rfind(|m| m.at <= now).unwrap_or(first);
+        let mut turn = moves.iter().rfind(|m| m.at <= now).unwrap_or(first).clone();
+        if turn.seek {
+            if now < turn.at + PRESS {
+                let far = |p: [f32; 3]| (p[0] - turn.from[0]).hypot(p[2] - turn.from[1]);
+                let people = show.world().things().values();
+                let people = people.filter(|t| t.pickable() == Some(bw2_world::Pick::Person));
+                let near = people.min_by(|a, b| far(a.position).total_cmp(&far(b.position)));
+                found = near.map_or(turn.from, |t| [t.position[0], t.position[2]]);
+            }
+            turn.from = found;
+        }
         if !filmed {
-            free = watch(turn);
+            free = watch(&turn);
             show.look(&free);
         }
         show.advance(DT)?;
@@ -285,7 +306,7 @@ fn rehearse(
                 listed.as_deref().unwrap_or("-").replace('\n', " | ")
             );
         }
-        let t = ((now - turn.at - PRESS) / CARRY).clamp(0.0, 1.0);
+        let t = ((now - turn.at - PRESS) / if turn.throw { FLICK } else { CARRY }).clamp(0.0, 1.0);
         let aim = spot(turn.from).lerp(spot(turn.to), t);
         let eye = free.eye;
         let ray = (!show.holds_camera()).then(|| (eye, (aim - eye).normalize()));
@@ -300,7 +321,7 @@ fn rehearse(
                     "{now:6.1}  premuto: {}",
                     if held { "preso" } else { "clic" }
                 );
-            } else if passes(RELEASE) {
+            } else if passes(if m.throw { PRESS + FLICK } else { RELEASE }) {
                 hand.release(&land);
             }
         }

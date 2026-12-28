@@ -1,6 +1,10 @@
 //! La mano di chi gioca, come la vedono gli script.
 
-use crate::{Vec3, World};
+use crate::{
+    thing::{ABODE, HEALTH},
+    Vec3, World,
+};
+use bw2_script::vm::Value;
 
 /// Come si comporta un oggetto afferrato.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +22,8 @@ pub struct Hand {
     pub held: Option<u32>,
     /// Ultimo oggetto cliccato, finché uno script non lo dimentica.
     pub(crate) clicked: Option<u32>,
+    /// Clic fatti finora, a vuoto o no.
+    pub taps: u32,
     /// Uno script ha chiesto di lasciare ciò che è in mano.
     pub emptied: bool,
     pub(crate) icon_shown: bool,
@@ -40,10 +46,53 @@ impl World {
     /// Tiene un oggetto o, con una velocità, lo fa volare: finché non è libero non cammina.
     pub fn carry(&mut self, id: u32, position: Vec3, flying: Option<f32>) {
         if let Some(t) = self.things.get_mut(&id) {
+            if flying.is_none() {
+                t.hits = Default::default();
+            }
             t.carried = true;
             t.flying = flying;
             t.position = position;
         }
+    }
+
+    /// Un oggetto in volo ha toccato terra o qualcos'altro.
+    pub fn touched(&mut self, id: u32, land: bool, thing: Option<u32>) {
+        if let Some(t) = self.things.get_mut(&id) {
+            t.hits.land |= land;
+            t.hits.thing = thing.or(t.hits.thing);
+        }
+    }
+
+    /// Toglie salute, a meno che uno script non lo vieti. Vero se ne muore.
+    pub fn hurt(&mut self, id: u32, amount: f32) -> bool {
+        let Some(t) = self.things.get_mut(&id).filter(|t| !t.safe) else {
+            return false;
+        };
+        let left = (t.property(HEALTH).as_f32() - amount).max(0.0);
+        t.set_property(HEALTH, Value::float(left), None);
+        if t.is_dead() {
+            (t.walk, t.act, t.tool) = (None, None, None);
+        }
+        t.is_dead()
+    }
+
+    /// Un colpo forte contro un edificio, nel punto dato.
+    pub fn ram(&mut self, at: Vec3) {
+        const REACH: f32 = 10.0;
+        let flat = |p: Vec3| (p[0] - at[0]).hypot(p[2] - at[2]);
+        let abodes = self.things.values_mut().filter(|t| t.kind == ABODE);
+        let near = abodes.min_by(|a, b| flat(a.position).total_cmp(&flat(b.position)));
+        if let Some(t) = near.filter(|t| !t.safe && flat(t.position) < REACH) {
+            t.damaged = true;
+        }
+    }
+
+    /// Oggetti che uno script ha appena lanciato, con la loro velocità.
+    pub fn launches(&mut self) -> Vec<(u32, Vec3)> {
+        let things = self.things.iter_mut();
+        things
+            .filter_map(|(&id, t)| Some((id, t.launch.take()?)))
+            .collect()
     }
 
     pub fn free(&mut self, id: u32) {

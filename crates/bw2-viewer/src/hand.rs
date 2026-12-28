@@ -26,6 +26,11 @@ const GRIP: Vec3 = Vec3::new(34.0, -240.0, -430.0);
 const KNOCK: f32 = 5.0;
 /// Raggio del tronco rispetto alla chioma.
 const TRUNK: f32 = 0.12;
+/// Urto che comincia a ferire una persona, e quanto più forte è quello mortale.
+const HURTS: f32 = 14.0;
+const KILLS: f32 = 22.0;
+/// Peso per velocità sopra cui un edificio si rovina.
+const WRECKS: f32 = 3.0;
 
 const PERSON: (Vec3, Vec3) = (Vec3::new(-0.35, 0.0, -0.35), Vec3::new(0.35, 1.8, 0.35));
 
@@ -276,7 +281,7 @@ impl Hand {
     }
 
     /// Urti fra ciò che vola e il resto: altri oggetti mossi, alberi, rocce e persone.
-    fn collide(&mut self, figures: &[Figure], world: Option<&World>, bounds: Bounds) {
+    fn collide(&mut self, figures: &[Figure], mut world: Option<&mut World>, bounds: Bounds) {
         for i in 0..self.loose.len() {
             if self.held == Some(i) || self.loose[i].body.asleep {
                 continue;
@@ -290,26 +295,67 @@ impl Hand {
                 let target = self.loose[j].body.clone();
                 if let Some((n, depth)) = overlap(&self.loose[i].body, &target) {
                     self.strike(i, j, n, depth);
+                    self.meet(i, self.loose[j].thing, world.as_deref_mut());
                 }
             }
             self.collide_stock(i);
-            let Some(world) = world else { continue };
-            for f in figures.iter().filter(|f| f.person) {
+            let Some(world) = world.as_deref_mut() else {
+                continue;
+            };
+            for f in figures {
                 let Some(id) =
                     f.id.filter(|&id| self.loose.iter().all(|l| l.thing != Some(id)))
                 else {
                     continue;
                 };
-                let (position, rotation, half) = thing_place(f, true, bounds);
-                let hit = overlap(&self.loose[i].body, &Body::new(position, rotation, half));
-                let pick = world.things().get(&id).and_then(|t| t.pickable());
-                if let (Some((n, depth)), Some(pick)) = (hit, pick) {
-                    if self.loose[i].body.velocity.dot(-n) > KNOCK {
-                        let j = self.adopt(id, pick, f, bounds);
-                        self.strike(i, j, n, depth);
-                    }
+                let Some(thing) = world.things().get(&id) else {
+                    continue;
+                };
+                // Gli animali piccoli non fermano niente, gli effetti e gli edifici non contano qui.
+                let solid = matches!(thing.body(), Some(Pick::Person | Pick::Object));
+                let pick = thing.pickable();
+                let (position, rotation, half) = thing_place(f, f.person, bounds);
+                let target = Body::new(position, rotation, half);
+                let hit = overlap(&self.loose[i].body, &target).filter(|_| solid);
+                let Some((n, depth)) = hit else { continue };
+                let into = self.loose[i].body.velocity.dot(-n);
+                self.meet(i, Some(id), Some(world));
+                let heavy = f.person || self.loose[i].body.mass() * into > target.mass();
+                if let Some(pick) = pick.filter(|_| into > KNOCK && heavy) {
+                    let j = self.adopt(id, pick, f, bounds);
+                    self.strike(i, j, n, depth);
+                } else if !f.person {
+                    let body = &mut self.loose[i].body;
+                    body.position += n * depth * 0.5;
+                    body.velocity += n * into.max(0.0) * 1.2;
                 }
             }
+        }
+    }
+
+    /// Gli script vogliono sapere che cosa ha toccato ciò che vola.
+    fn meet(&self, i: usize, other: Option<u32>, world: Option<&mut World>) {
+        if let (Some(id), Some(other), Some(world)) = (self.loose[i].thing, other, world) {
+            world.touched(id, false, Some(other));
+        }
+    }
+
+    /// Fa partire ciò che uno script ha appena lanciato.
+    fn launch(&mut self, figures: &[Figure], world: &mut World, bounds: Bounds) {
+        for (id, velocity) in world.launches() {
+            let held = self.held.and_then(|i| self.loose[i].thing);
+            let figure = figures.iter().find(|f| f.id == Some(id));
+            let pick = world.things().get(&id).and_then(|t| t.body());
+            let (Some(f), Some(pick)) = (figure, pick) else {
+                continue;
+            };
+            if held == Some(id) {
+                continue;
+            }
+            let known = self.loose.iter().position(|l| l.thing == Some(id));
+            let i = known.unwrap_or_else(|| self.adopt(id, pick, f, bounds));
+            self.loose[i].landing = None;
+            self.loose[i].body.throw(velocity.into());
         }
     }
 
@@ -365,12 +411,15 @@ impl Hand {
         let hit = &mut self.loose[j];
         let push = hit.body.velocity - n * into * 1.2 * (1.0 - share);
         hit.impact = hit.impact.max(push.length());
+        let shock = push.length();
         hit.landing = None;
         if hit.body.asleep && push.length() > 0.5 {
             // Chi viene travolto si alza un poco da terra.
             hit.body.throw(push + Vec3::Y * push.length() * 0.2);
+            hit.body.shock = shock;
         } else if !hit.body.asleep {
             hit.body.velocity = push;
+            hit.body.shock = hit.body.shock.max(shock);
         }
     }
 
@@ -382,7 +431,15 @@ impl Hand {
     }
 
     /// Prende ciò che sta sotto la mano; falso se non c'è niente da prendere.
-    pub fn grab(&mut self, figures: &[Figure], world: Option<&mut World>, bounds: Bounds) -> bool {
+    pub fn grab(
+        &mut self,
+        figures: &[Figure],
+        mut world: Option<&mut World>,
+        bounds: Bounds,
+    ) -> bool {
+        if let Some(w) = world.as_deref_mut() {
+            w.hand.taps += 1;
+        }
         let over = self.over;
         let id = over.and_then(|t| self.thing(t));
         let mut allowed = None;
@@ -478,7 +535,10 @@ impl Hand {
             w.hand.over = self.over.and_then(|t| self.thing(t));
             w.hand.held = self.held.and_then(|i| self.loose[i].thing);
         }
-        self.collide(figures, world.as_deref(), bounds);
+        if let Some(w) = world.as_deref_mut() {
+            self.launch(figures, w, bounds);
+        }
+        self.collide(figures, world.as_deref_mut(), bounds);
         self.move_loose(dt, land, figures, world);
         figures.extend(self.figure.clone());
     }
@@ -553,7 +613,22 @@ impl Hand {
             let held = self.held == Some(i);
             let flying = !held && !l.body.asleep;
             l.body.advance(dt, land);
-            let alive = l.kind == Kind::Person;
+            let mut alive = l.kind == Kind::Person;
+            if let (Some(id), Some(world)) = (l.thing, world.as_deref_mut()) {
+                let harm = (std::mem::take(&mut l.body.shock) - HURTS) / (KILLS - HURTS);
+                if alive && !held && harm > 0.0 {
+                    world.hurt(id, harm);
+                }
+                alive &= !world.things().get(&id).is_some_and(|t| t.is_dead());
+                if flying {
+                    world.touched(id, l.body.landed, None);
+                }
+            }
+            if let (Some((at, speed)), Some(world)) = (l.body.rammed.take(), world.as_deref_mut()) {
+                if !held && l.body.mass() * speed > WRECKS {
+                    world.ram(at.into());
+                }
+            }
             if flying && l.body.asleep && alive {
                 l.landing = Some(if l.impact > GENTLE {
                     ("a_p_landing_from_thrown", 0.0, 4.7)

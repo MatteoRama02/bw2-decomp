@@ -21,10 +21,21 @@ const ANY: u32 = 5000;
 
 impl World {
     /// L'oggetto più vicino a un punto, fra quelli degli script e quelli dell'isola.
-    pub(crate) fn nearest(&mut self, kind: u32, sub: u32, at: Vec3, reach: f32) -> Option<u32> {
+    pub(crate) fn call(
+        &mut self,
+        kind: u32,
+        sub: u32,
+        at: Vec3,
+        reach: f32,
+        fresh: bool,
+    ) -> Option<u32> {
         let flat = |p: Vec3| distance([p[0], 0.0, p[2]], [at[0], 0.0, at[2]]);
         let things = self.things.iter().filter(|(_, t)| {
-            t.kind == kind && !t.limbo && !t.falling() && (sub == ANY || t.sub_kind == sub)
+            t.kind == kind
+                && !t.limbo
+                && !(fresh && t.called)
+                && !t.falling()
+                && (sub == ANY || t.sub_kind == sub)
         });
         let thing = things
             .map(|(&id, t)| (flat(t.position), id))
@@ -38,10 +49,12 @@ impl World {
             .map(|(i, f)| (flat(f.position), i))
             .filter(|(d, _)| *d <= limit)
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        match fixture {
-            Some((_, i)) => Some(self.adopt(i)),
-            None => thing.map(|(_, id)| id),
-        }
+        let id = match fixture {
+            Some((_, i)) => self.adopt(i),
+            None => thing?.1,
+        };
+        self.things.get_mut(&id)?.called = true;
+        Some(id)
     }
 
     fn adopt(&mut self, i: usize) -> u32 {

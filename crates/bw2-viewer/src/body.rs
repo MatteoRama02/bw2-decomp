@@ -69,6 +69,12 @@ pub struct Body {
     pub floats: bool,
     pub asleep: bool,
     pub still: f32,
+    /// Ha toccato il suolo dall'ultimo lancio.
+    pub landed: bool,
+    /// Urto più forte contro il suolo o un edificio dall'ultimo controllo.
+    pub shock: f32,
+    /// Punto e velocità dell'urto più forte contro un edificio, dall'ultimo controllo.
+    pub rammed: Option<(Vec3, f32)>,
 }
 
 impl Body {
@@ -83,6 +89,9 @@ impl Body {
             floats: false,
             asleep: true,
             still: 0.0,
+            landed: false,
+            shock: 0.0,
+            rammed: None,
         }
     }
 
@@ -96,6 +105,8 @@ impl Body {
         };
         self.asleep = false;
         self.still = 0.0;
+        self.landed = false;
+        self.shock = 0.0;
     }
 
     pub fn advance(&mut self, dt: f32, land: &Land) {
@@ -196,10 +207,17 @@ impl Body {
             }
             let n = land.normal(p);
             touching = true;
+            self.landed = true;
+            self.shock = self.shock.max(-self.velocity.dot(n));
             deepest = deepest.max(sunk * n.y);
             self.bump(arm, n, &inverse);
         }
         for c in land.solids.contacts(self) {
+            let into = -self.velocity.dot(c.normal);
+            self.shock = self.shock.max(into);
+            if into > self.rammed.map_or(0.0, |r| r.1) {
+                self.rammed = Some((c.point, into));
+            }
             self.bump(c.point - self.position, c.normal, &inverse);
             self.position += c.normal * c.depth * 0.5;
             touching |= c.normal.y > 0.4;
@@ -249,6 +267,7 @@ mod tests {
         b.throw(Vec3::new(15.0, 8.0, 0.0));
         settle(&mut b, &flat(&Solids::default()), 20.0);
         assert!(b.asleep, "{b:?}");
+        assert!(b.landed && b.shock > 5.0 && b.rammed.is_none(), "{b:?}");
         assert!(
             (15.0..45.0).contains(&b.position.x) && b.position.z.abs() < 8.0,
             "{b:?}"

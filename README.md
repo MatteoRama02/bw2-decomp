@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 74,6%, funzioni riscritte 11,1%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 75,3%, funzioni riscritte 11,9%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 123 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 132 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano eserciti e creatura |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -28,6 +28,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
 | Mano divina | Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
 | Tutorial giocabili | I primi due dell'isola 1, «Tutorial raccolta oggetti» e «Tutorial sui cittadini»: pergamene, obiettivi, consigli, tributi e quattro mestieri. Mancano i filmati e i consiglieri in scena |
+| Missioni giocabili | Le tre pergamene d'argento dell'isola 1: «Sasso in giardino», «Cascata dei Nomadi» e «I Nomadi» |
 | Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica completa, regole di gioco, IA della creatura | Da fare |
 
@@ -160,6 +161,25 @@ Lo stesso si può provare senza finestra: ogni mossa ha un istante, il punto in 
 ./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl Land1PickupTutorial \
   --moves '3:968.6,1508.9 45:967.3,1521.8>975,1552' 50 prova.png
 ```
+
+Una mossa con `>>` lancia invece di posare, e `~` davanti al punto prende la persona più vicina.
+
+## Missioni giocabili
+
+Sono le tre pergamene d'argento dell'isola 1, sempre con gli script originali. Nel gioco si sbloccano andando avanti; per cominciare da una sola si imposta la variabile che l'attiva, scrivendo `NOME=VALORE` prima dello script.
+
+```sh
+# Sasso in giardino: porta via la roccia, oppure lanciala sulla casa o sull'uomo
+./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl L1_DisplayRockManScroll=1,Land1RockMan
+
+# Cascata dei Nomadi: colpisci la frana con una roccia
+./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl L1_DiscipleTutorialComplete=1,EL_BlockageExists=1,EL_MountainWaterfalls,EL_ThrowChallenge
+
+# I Nomadi: porta i cinque dispersi nell'altra valle
+./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl L1_ShowEloi=1,EL_Challenge
+```
+
+Gli script chiedono che cosa ha toccato un oggetto lanciato, se un edificio è rovinato e se una persona è ancora viva. Quanto dev'essere forte un colpo per ferire o rovinare è scelto a occhio, e una casa rovinata per ora non cambia aspetto. Quando la roccia finisce sulla casa o sull'uomo la scena finale resta muta: parlano solo i consiglieri, che non ci sono ancora. Il cerchio che segna la frana manca, perché non sappiamo a quale effetto corrisponda il numero 302.
 
 ## Mano divina
 

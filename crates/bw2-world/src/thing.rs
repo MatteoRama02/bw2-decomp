@@ -5,10 +5,12 @@ use bw2_script::vm::Value;
 use std::collections::{BTreeMap, HashMap};
 
 /// Proprietà il cui valore iniziale non è zero.
-const HEALTH: u32 = 1;
+pub(crate) const HEALTH: u32 = 1;
 const ANGLE: u32 = 2;
 /// Lanciato, travolto o in caduta.
 const FLYING: u32 = 5;
+/// Vero per chi è in acqua: gli script gli tolgono salute finché affoga.
+pub(crate) const IN_WATER: u32 = 6;
 pub(crate) const IN_HAND: u32 = 9;
 pub(crate) const SCALE: u32 = 8;
 /// Avanzamento della costruzione, da 0 a 1.
@@ -51,6 +53,23 @@ pub(crate) fn tool(number: u32) -> Option<&'static str> {
     })
 }
 
+/// Animazioni in coppia di cui si è capito il nome: la prima dal lavoro del procreatore, le
+/// altre perché sono le uniche fatte per la scena in cui compaiono.
+pub(crate) fn paired(number: u32) -> Option<[&'static str; 2]> {
+    Some(match number {
+        0 => ["a_p_breeding1_a", "a_p_breeding1_b"],
+        10 => [
+            "a_p_l1eliothrow_chatting_anrgy_paired_a",
+            "a_p_l1eliothrow_chatting_anrgy_paired_b",
+        ],
+        20 => [
+            "a_p_l1eloi_patting_onback_paired_a",
+            "a_p_l1eloi_patting_onback_paired_b",
+        ],
+        _ => return None,
+    })
+}
+
 /// Effetti indicati con un numero di cui si conosce il nome.
 ///
 /// 306: il suo cerchio ha raggio 5 e gli script lo ingrandiscono di 5,5 attorno a un'area di
@@ -83,6 +102,13 @@ pub(crate) struct Act {
 pub(crate) struct Walk {
     pub to: Vec3,
     pub time: f32,
+}
+
+/// Che cosa ha toccato un oggetto in volo.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Hits {
+    pub land: bool,
+    pub thing: Option<u32>,
 }
 
 /// Un effetto visivo: fuoco, fumo, luce.
@@ -136,6 +162,18 @@ pub struct Thing {
     /// Finché è com'era sull'isola lo disegna l'isola.
     pub(crate) still: Option<Vec<Placed>>,
     pub(crate) home: Vec3,
+    /// Uno script lo ha già cercato e trovato.
+    pub(crate) called: bool,
+    /// Uno script vieta di danneggiarlo.
+    pub(crate) safe: bool,
+    /// Colpito abbastanza forte da rovinarsi.
+    pub(crate) damaged: bool,
+    /// Dall'ultima volta che è stato preso o lanciato.
+    pub(crate) hits: Hits,
+    /// Spinta data da uno script, finché chi simula la fisica non la raccoglie.
+    pub(crate) launch: Option<Vec3>,
+    /// Aspetto alternativo scelto dallo script.
+    pub variant: Option<u32>,
     pub(crate) anim_speed: f32,
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
@@ -166,6 +204,12 @@ impl Thing {
             stock: BTreeMap::new(),
             still: None,
             home: position,
+            called: false,
+            safe: false,
+            damaged: false,
+            hits: Hits::default(),
+            launch: None,
+            variant: None,
             anim_speed: 1.0,
             properties: BTreeMap::new(),
             act: None,
@@ -201,13 +245,22 @@ impl Thing {
 
     /// Come si afferra, se si può.
     pub fn pickable(&self) -> Option<Pick> {
+        let free = !(self.fixed || self.rooted || self.limbo);
+        self.body().filter(|_| free)
+    }
+
+    /// Come si comporta quando si muove da solo, anche se nessuno può prenderlo.
+    pub fn body(&self) -> Option<Pick> {
         match self.kind {
-            _ if self.fixed || self.rooted || self.limbo => None,
             VILLAGER | CHILD => Some(Pick::Person),
             ANIMAL => Some(Pick::Animal),
             MOBILE | ROCK => Some(Pick::Object),
             _ => None,
         }
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.is_person() && self.property(HEALTH).as_f32() <= 0.0
     }
 
     pub fn is_person(&self) -> bool {

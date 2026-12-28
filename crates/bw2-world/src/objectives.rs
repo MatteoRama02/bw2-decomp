@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 struct Objective {
     /// Riga dei testi del gioco.
     line: Option<usize>,
+    value: Option<i32>,
     current: f32,
     parent: Option<u32>,
     shown: bool,
@@ -18,6 +19,8 @@ struct Objective {
 pub struct Entry {
     pub depth: usize,
     pub line: usize,
+    /// Numero da mettere nel testo al posto di `%i`.
+    pub value: Option<i32>,
     pub done: bool,
 }
 
@@ -29,14 +32,21 @@ impl Objectives {
         self.0.clear();
     }
 
+    pub(crate) fn reset(&mut self, id: u32) {
+        self.0.remove(&id);
+    }
+
     pub(crate) fn show(&mut self, id: u32, shown: bool) {
         if shown || self.0.contains_key(&id) {
             self.0.entry(id).or_default().shown = shown;
         }
     }
 
-    pub(crate) fn describe(&mut self, id: u32, line: usize) {
-        self.0.entry(id).or_default().line = Some(line);
+    /// Un valore negativo vuol dire che il testo non contiene numeri.
+    pub(crate) fn describe(&mut self, id: u32, line: usize, value: f32) {
+        let o = self.0.entry(id).or_default();
+        o.line = Some(line);
+        o.value = (value >= 0.0).then_some(value as i32);
     }
 
     /// Un obiettivo è raggiunto quando il suo valore arriva a 1.
@@ -72,6 +82,7 @@ impl Objectives {
             out.push(Entry {
                 depth,
                 line,
+                value: o.value,
                 done: o.current >= 1.0,
             });
         }

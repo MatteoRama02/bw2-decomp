@@ -189,7 +189,7 @@ pub fn prop(kind: u32, sub_kind: u32) -> Option<&'static str> {
         (FEATURE, 118) => "m_genericdugearth_large",
         (OBJECT | ROCK, sub) => match sub {
             0 => "m_boulder_small",
-            1 => "m_boulder_medium",
+            1 | 48 => "m_boulder_medium",
             2 | 9 | 45 | 85 => "m_boulder_large",
             8 => "m_genericcampfire",
             23 => "m_generic_monolith_vertical",
@@ -208,6 +208,15 @@ pub fn prop(kind: u32, sub_kind: u32) -> Option<&'static str> {
         },
         _ => return None,
     })
+}
+
+/// Aspetto alternativo degli indigeni della cascata: 0 per il bambino, 1 per l'adulto. Lo dicono
+/// i nomi delle variabili dello script, l'unico che lo usa.
+pub fn variant(number: u32, id: u32) -> Option<Look> {
+    match number {
+        0 => look(CHILD, 17, id),
+        _ => look(VILLAGER, 17, id),
+    }
 }
 
 /// `id` distingue due personaggi uguali, per alternare le varianti.

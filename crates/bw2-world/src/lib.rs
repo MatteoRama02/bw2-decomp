@@ -471,6 +471,10 @@ impl Host for World {
                     Some(_) if property == thing::IN_HAND => {
                         Value::bool(self.hand.held == Some(thing))
                     }
+                    Some(t) if property == thing::IN_WATER => {
+                        let free = !t.carried && !t.limbo;
+                        Value::bool(free && t.position[1] < self.water)
+                    }
                     Some(t) => t.property(property),
                     None => Value::ZERO,
                 };
@@ -722,16 +726,94 @@ impl Host for World {
                 s.push(id);
             }
             "CALL_NEAR" => {
-                // Gli ultimi due valori sono quasi sempre zero: significato ignoto.
-                s.pop();
+                // Con 1 alla fine non ridà ciò che ha già trovato: gli script lo usano in un
+                // ciclo per riempire un elenco. Il valore prima è sempre zero.
+                let fresh = s.pop().bits != 0;
                 s.pop();
                 let (reach, at) = (number(s), s.pop_vector());
                 let (sub, kind) = (s.pop().bits, s.pop().bits);
-                let id = self.nearest(kind, sub, at, reach);
+                let id = self.call(kind, sub, at, reach, fresh);
                 s.push(Value {
                     bits: id.unwrap_or(0),
                     kind: OBJECT,
                 });
+            }
+            "CALL" => {
+                // Come CALL_NEAR, ma il raggio non è indicato: questo è scelto a occhio.
+                s.pop();
+                let at = s.pop_vector();
+                let (sub, kind) = (s.pop().bits, s.pop().bits);
+                let id = self.call(kind, sub, at, 10.0, false);
+                s.push(Value {
+                    bits: id.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GAME_THING_HIT_LAND" => {
+                let thing = self.things.get(&s.pop().bits);
+                s.push(Value::bool(thing.is_some_and(|t| t.hits.land)));
+            }
+            "GAME_THING_HIT_THING" => {
+                let thing = self.things.get(&s.pop().bits);
+                s.push(Value {
+                    bits: thing.and_then(|t| t.hits.thing).unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "OBJECT_HAS_DAMAGE_CLEAVE" => {
+                let thing = self.things.get(&s.pop().bits);
+                s.push(Value::bool(thing.is_some_and(|t| t.damaged)));
+            }
+            "SET_INDESTRUCTABLE" => {
+                let id = s.pop().bits;
+                let safe = s.pop().bits != 0;
+                if let Some(t) = self.things.get_mut(&id) {
+                    t.safe = safe;
+                }
+            }
+            "SET_ALTERNATIVE_MESH" => {
+                let id = s.pop().bits;
+                let variant = s.pop().bits;
+                if let Some(t) = self.things.get_mut(&id) {
+                    t.variant = Some(variant);
+                }
+            }
+            "PLAY_PAIRED_ANIM" => {
+                let forever = s.pop().bits != 0;
+                let (b, a) = (s.pop().bits, s.pop().bits);
+                let pair = thing::paired(s.pop().bits);
+                let place = self.things.get(&a).map(|t| (t.position, t.facing));
+                let (Some(pair), Some((position, facing))) = (pair, place) else {
+                    *self.missing.entry(id).or_default() += 1;
+                    return;
+                };
+                // Le due animazioni sono fatte attorno allo stesso punto.
+                for (who, clip) in [a, b].into_iter().zip(pair) {
+                    if let Some(t) = self.things.get_mut(&who) {
+                        (t.position, t.facing, t.walk) = (position, facing, None);
+                        t.act = Some(thing::Act {
+                            clip: clip.to_owned(),
+                            time: 0.0,
+                            loops: if forever { -1.0 } else { 1.0 },
+                        });
+                    }
+                }
+            }
+            "RESET_OBJECTIVE" => {
+                self.objectives.reset(s.pop().bits);
+                s.pop();
+            }
+            "GET_TOTAL_STATISTIC" => match s.pop().bits {
+                54 => s.push(Value::float(self.hand.taps as f32)),
+                _ => {
+                    *self.missing.entry(id).or_default() += 1;
+                    s.push(Value::float(0.0));
+                }
+            },
+            "GET_HAND_STATE" => {
+                // 9 sembra la mano che tiene qualcosa: è l'unico valore che gli script usano.
+                let holds = self.hand.held.is_some();
+                s.push(Value::int(if holds { 9 } else { 0 }));
             }
             "GET_OBJECT_EP" => {
                 // Il primo valore sceglie forse un altro ingresso: qui è sempre la porta.
@@ -767,12 +849,17 @@ impl Host for World {
                 (0..3).for_each(|_| {
                     s.pop();
                 });
-                let (_speed, to) = (s.pop(), s.pop_vector());
+                let (speed, to) = (number(s), s.pop_vector());
                 match self.things.get_mut(&s.pop().bits) {
                     // Un albero spinto non parte: cade.
                     Some(t) if t.kind == thing::TREE => {
                         t.face(to);
                         t.fall = Some(0.0);
+                    }
+                    Some(t) if t.body().is_some() => {
+                        let way: Vec3 = std::array::from_fn(|i| to[i] - t.position[i]);
+                        let long = way.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-3);
+                        t.launch = Some(way.map(|v| v / long * speed));
                     }
                     _ => *self.missing.entry(id).or_default() += 1,
                 }
@@ -832,9 +919,18 @@ impl Host for World {
                 s.pop();
             }
             "SET_OBJECTIVE_TEXT" => {
-                s.pop();
+                let value = number(s);
                 let line = s.pop().bits as usize;
-                self.objectives.describe(s.pop().bits, line);
+                self.objectives.describe(s.pop().bits, line, value);
+                s.pop();
+            }
+            "SET_OBJECTIVE_WITH_TONS_OF_PARAMETERS" => {
+                // Come SET_OBJECTIVE, con altri tredici valori (premi, scadenze?) che non
+                // cambiano ciò che si vede.
+                (0..13).for_each(|_| {
+                    s.pop();
+                });
+                self.objectives.show(s.pop().bits, true);
                 s.pop();
             }
             "SET_OBJETIVE_CURRENT" => {
@@ -859,7 +955,7 @@ impl Host for World {
                 self.hand.icon = (action, style);
             }
             "SET_ID_MOVEABLE" => {
-                let (allowed, id) = (s.pop().bits != 0, s.pop().bits);
+                let (id, allowed) = (s.pop().bits, s.pop().bits != 0);
                 if let Some(t) = self.things.get_mut(&id) {
                     t.rooted = !allowed;
                 }
@@ -895,7 +991,7 @@ impl Host for World {
             }
             "EMPTY_PLAYER_HAND" => self.hand.emptied = true,
             "SET_ID_PICKUPABLE" => {
-                let (allowed, id) = (s.pop().bits != 0, s.pop().bits);
+                let (id, allowed) = (s.pop().bits, s.pop().bits != 0);
                 if let Some(t) = self.things.get_mut(&id) {
                     t.fixed = !allowed;
                 }

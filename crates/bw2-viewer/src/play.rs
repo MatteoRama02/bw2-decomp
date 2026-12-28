@@ -56,7 +56,15 @@ impl Show {
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
         let mut game = Game::new(program, world);
         // Alcune scene contano su oggetti preparati da altri script: si avviano nell'ordine dato.
+        // `NOME=VALORE` prepara una variabile, per cominciare da metà partita.
         for name in script.split(',') {
+            if let Some((name, value)) = name.split_once('=') {
+                let value = bw2_script::vm::Value::float(value.parse()?);
+                if !game.vm.set_global(name, value) {
+                    return Err(format!("variabile {name} assente").into());
+                }
+                continue;
+            }
             game.vm
                 .start(name, &[])
                 .ok_or_else(|| format!("script {name} assente"))?;
@@ -134,7 +142,10 @@ impl Show {
             rows.push(format!("Tributi: {:.0}", world.tribute));
         }
         for e in world.visible_objectives() {
-            let text = spoken(&self.lines.get(e.line)?.text);
+            let mut text = spoken(&self.lines.get(e.line)?.text);
+            if let Some(value) = e.value {
+                text = text.replace("%i", &value.to_string());
+            }
             let mark = if e.done { "[x]" } else { "[  ]" };
             rows.push(format!("{}{mark} {}", "    ".repeat(e.depth), text.trim()));
         }
@@ -174,7 +185,10 @@ impl Show {
     fn figures(&self) -> Vec<Figure> {
         let world = &self.game.world;
         let figure = |(&id, t): (&u32, &Thing)| -> Option<Vec<Figure>> {
-            let look = cast::look(t.kind, t.sub_kind, id);
+            let look = match t.variant {
+                Some(variant) if t.is_person() => cast::variant(variant, id),
+                _ => cast::look(t.kind, t.sub_kind, id),
+            };
             let model = match (&t.mesh, look) {
                 (Some(mesh), _) => mesh.as_str(),
                 (None, Some(look)) => look.model,
@@ -182,6 +196,7 @@ impl Show {
             };
             let now = world.motion();
             let (clip, time) = match (t.animation(), t.walking(), look) {
+                (.., Some(_)) if t.is_dead() => ("a_p_dead1", 0.0),
                 (Some((clip, time)), ..) => (clip, time),
                 (None, Some(time), Some(look)) => {
                     // L'animazione tiene il passo della velocità scelta dallo script.

@@ -445,7 +445,7 @@ fn scripts_see_the_hand() {
         w.things()[&me.bits].pickable(),
         Some(bw2_world::Pick::Person)
     );
-    named(&mut w, "SET_ID_PICKUPABLE", &[me, Value::int(0)]);
+    named(&mut w, "SET_ID_PICKUPABLE", &[Value::int(0), me]);
     assert_eq!(w.things()[&me.bits].pickable(), None);
 
     let clicked = |w: &mut World| {
@@ -625,4 +625,83 @@ fn stores_remember_what_they_hold() {
         s.pop().as_f32()
     };
     assert_eq!((held(1), held(0)), (800.0, 0.0));
+}
+
+/// Un oggetto creato da uno script.
+fn thing(w: &mut World, kind: i32, x: f32) -> Value {
+    let mut arguments = vec![Value::int(kind), Value::int(0)];
+    arguments.extend(floats(&[x, 0.0, 0.0]));
+    named(w, "CREATE", &arguments).pop()
+}
+
+#[test]
+fn a_repeated_search_can_ask_for_different_things() {
+    let mut w = world();
+    w.fixtures = (1..=3).map(|x| fixture(33, x as f32, 1.0)).collect();
+    let mut next = |fresh| {
+        let mut arguments = vec![Value::int(33), Value::int(5000)];
+        arguments.extend(floats(&[0.0, 0.0, 0.0, 10.0]));
+        arguments.extend([Value::int(0), Value::int(fresh)]);
+        named(&mut w, "CALL_NEAR", &arguments).pop().bits
+    };
+    let found = [next(1), next(1), next(1)];
+    assert!(found[0] != found[1] && found[1] != found[2] && found[0] != found[2]);
+    assert_eq!((next(1), next(0)), (0, found[0]));
+}
+
+#[test]
+fn scripts_learn_what_a_thrown_thing_has_hit() {
+    let mut w = world();
+    let (rock, other) = (thing(&mut w, 33, 0.0), thing(&mut w, 33, 5.0));
+    let hits = |w: &mut World| {
+        let land = named(w, "GAME_THING_HIT_LAND", &[rock]).pop().bits != 0;
+        (land, named(w, "GAME_THING_HIT_THING", &[rock]).pop().bits)
+    };
+    assert_eq!(hits(&mut w), (false, 0));
+    w.touched(rock.bits, false, Some(other.bits));
+    w.touched(rock.bits, true, None);
+    assert_eq!(hits(&mut w), (true, other.bits));
+    // Riprenderlo in mano fa ricominciare da capo.
+    w.carry(rock.bits, [0.0; 3], None);
+    assert_eq!(hits(&mut w), (false, 0));
+
+    let mut throw = vec![rock];
+    throw.extend(floats(&[0.0, 0.0, 8.0, 50.0, 0.0, 0.0, 0.0]));
+    named(&mut w, "SET_HEADING_AND_SPEED", &throw);
+    assert_eq!(w.launches(), [(rock.bits, [0.0, 0.0, 50.0])]);
+    assert!(w.launches().is_empty());
+}
+
+#[test]
+fn only_what_scripts_do_not_protect_is_damaged() {
+    let mut w = world();
+    let (man, house) = (person(&mut w, [0.0; 3]), thing(&mut w, 2, 4.0));
+    let damaged = |w: &mut World| named(w, "OBJECT_HAS_DAMAGE_CLEAVE", &[house]).pop().bits != 0;
+    for (safe, broken) in [(1, false), (0, true)] {
+        for id in [man, house] {
+            named(&mut w, "SET_INDESTRUCTABLE", &[Value::int(safe), id]);
+        }
+        w.ram([5.0, 1.0, 0.0]);
+        assert_eq!(damaged(&mut w), broken);
+        assert_eq!(w.hurt(man.bits, 2.0), broken);
+        assert_eq!(w.things()[&man.bits].is_dead(), broken);
+    }
+}
+
+#[test]
+fn objective_texts_can_hold_a_number() {
+    let mut w = world();
+    let (int, float) = (Value::int, Value::float);
+    named(
+        &mut w,
+        "SET_OBJECTIVE",
+        &[float(0.0), int(81), float(1.0), int(0)],
+    );
+    for (value, shown) in [(5.0, Some(5)), (0.0, Some(0)), (-1.0, None)] {
+        let text = [float(0.0), int(81), int(7), float(value)];
+        named(&mut w, "SET_OBJECTIVE_TEXT", &text);
+        assert_eq!(w.visible_objectives()[0].value, shown);
+    }
+    named(&mut w, "RESET_OBJECTIVE", &[float(0.0), int(81)]);
+    assert!(w.visible_objectives().is_empty());
 }

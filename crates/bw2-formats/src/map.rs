@@ -19,6 +19,9 @@ pub struct Object {
 
 /// Numeri con cui gli script indicano questi tipi.
 pub const ABODE: u32 = 2;
+pub const FEATURE: u32 = 3;
+pub const OBJECT: u32 = 8;
+pub const ROCK: u32 = 33;
 pub const TREE: u32 = 22;
 pub const FIELD: u32 = 35;
 
@@ -233,6 +236,13 @@ impl Map {
             match name {
                 "CREATE_TREE" => map.add_site(TREE, 1.0, first),
                 "CREATE_BUILDING" | "CREATE_TOWN_CENTRE" => map.add_site(ABODE, 1.0, first),
+                "CREATE_NAMED_FEATURE" => map.add_site(FEATURE, 1.0, first),
+                "CREATE_MOBILE_STATIC" => {
+                    const ROCKS: [&str; 4] = ["m_rock", "m_boulder", "m_orerock", "m_moai"];
+                    let object = map.objects.get(first);
+                    let rock = object.is_some_and(|o| ROCKS.iter().any(|r| o.model.starts_with(r)));
+                    map.add_site(if rock { ROCK } else { OBJECT }, 1.0, first);
+                }
                 _ => {}
             }
         }

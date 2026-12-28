@@ -96,7 +96,15 @@ fn map_objects_and_units() {
     );
     // I cantieri non si disegnano, ma gli script li trovano.
     let sites: Vec<_> = m.sites.iter().map(|s| (s.kind, s.built, s.x)).collect();
-    assert_eq!(sites, [(22, 1.0, 10.5), (2, 1.0, 5.0), (2, 0.01, 5.0)]);
+    assert_eq!(
+        sites,
+        [
+            (22, 1.0, 10.5),
+            (3, 1.0, 1.0),
+            (2, 1.0, 5.0),
+            (2, 0.01, 5.0)
+        ]
+    );
     assert_eq!(
         (m.camera, m.unresolved),
         (

@@ -173,13 +173,16 @@ impl World {
             };
             let whole = flat([0.0; 3]);
             // Un campo è largo: conta la pianta più vicina.
+            if t.is_site() {
+                return whole - 3.5;
+            }
             let plants = t.copies.iter().map(|&c| flat(c) + NEAR - FURROW);
             plants.fold(whole, f32::min)
         };
         let still = self
             .things
             .iter()
-            .filter(|(_, t)| !t.limbo && (t.is_still() || t.kind == thing::FIELD));
+            .filter(|(_, t)| !t.limbo && (t.is_still() || t.is_site() || t.kind == thing::FIELD));
         let near = still.map(|(&id, t)| (far(t), id));
         let near = near.filter(|(d, _)| *d < NEAR);
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
@@ -287,6 +290,7 @@ impl World {
     /// Chi gioca ha lasciato il tasto; `still` se nel frattempo la mano non si è spostata.
     /// Un doppio clic a terra chiede di avvicinarsi a quel punto, che viene restituito.
     pub fn let_go(&mut self, still: bool) -> Option<Vec3> {
+        self.stop_building();
         self.put_down();
         let press = self.hand.pressed.take();
         if press.is_none() || !still {

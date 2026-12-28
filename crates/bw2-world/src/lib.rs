@@ -5,6 +5,7 @@
 //! [`World::missing`], così si vede sempre cosa manca.
 
 mod advisor;
+mod building;
 mod camera;
 mod creature;
 mod fixture;
@@ -82,6 +83,12 @@ pub struct World {
     /// Icone sopra gli oggetti: numero dell'icona e oggetto.
     icons: BTreeMap<u32, u32>,
     pub hand: Hand,
+    /// Città di chi gioca.
+    pub player_town: Option<u32>,
+    /// Unico edificio che gli script lasciano prendere dal Centro città.
+    pub(crate) menu: Option<u32>,
+    /// Lavori che gli script hanno vietato, per città.
+    pub(crate) jobs_off: std::collections::BTreeSet<(u32, u32)>,
     pub steering: Steering,
     /// Dimostrazioni della mano, per nome in minuscolo.
     pub demos: HashMap<String, Vec<Take>>,
@@ -146,6 +153,9 @@ impl World {
             taken: Vec::new(),
             icons: BTreeMap::new(),
             hand: Hand::default(),
+            player_town: None,
+            menu: None,
+            jobs_off: Default::default(),
             steering: Steering::default(),
             demos: HashMap::new(),
             objectives: Objectives::default(),
@@ -229,6 +239,7 @@ impl World {
         self.work();
         self.gather(dt);
         self.toil();
+        self.construct(dt);
         self.move_effects();
         self.detach();
         self.fade.advance(dt);
@@ -697,6 +708,73 @@ impl Host for World {
                 }
                 s.push(Value::float(size.unwrap_or(0) as f32));
             }
+            "SET_BUILD_MENU_OVERRIDE" => {
+                let (on, kind, set) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                self.menu = (on != 0 && set != 0).then_some(kind);
+                // Nel menu ci sono solo le case.
+                if on != 0 && kind > 4 {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+            }
+            "GET_OBJECT_IN_HAND_PLACEABLE" => s.push(Value::bool(self.placeable())),
+            "GET_INFLUENCE" => {
+                let at = s.pop_vector();
+                let (_, player) = (s.pop(), number(s));
+                // Solo quella di chi gioca, senza sfumature.
+                if player != 0.0 {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                let here = if player == 0.0 {
+                    self.influence(at)
+                } else {
+                    0.0
+                };
+                s.push(Value::float(here));
+            }
+            "GET_NUMBER_TYPES_IN_OBJECT" => {
+                s.pop();
+                s.pop();
+                let (built, town) = (number(s), s.pop().bits);
+                let (sub, kind) = (s.pop().bits, s.pop().bits);
+                let count = self.number_in(kind, sub, town, built);
+                s.push(Value::float(count as f32));
+            }
+            "CALL_BUILDING_RESOURCE_IN_TOWN" => {
+                let (building, _resource) = (s.pop().bits, s.pop());
+                s.push(Value {
+                    bits: self.pile_of(building).unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "SEX_IS_MALE" => {
+                let male = self.things.get(&s.pop().bits).is_some_and(|t| {
+                    // Dei personaggi con un nome non si sa ancora.
+                    if t.sub_kind >= 35 {
+                        *self.missing.entry(id).or_default() += 1;
+                    }
+                    t.is_male()
+                });
+                s.push(Value::bool(male));
+            }
+            "GET_RANDOM_HOME" => {
+                s.pop();
+                s.pop();
+                let (built, town) = (number(s), s.pop().bits);
+                s.push(Value {
+                    bits: self.home(town, built >= 1.0).unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "SET_TOWN_JOB_AVAILABILITY" => {
+                let (job, town, free) = (s.pop().bits, s.pop().bits, s.pop().bits != 0);
+                if let Some(town) = self.things.get(&town).and_then(|t| t.town) {
+                    if free {
+                        self.jobs_off.remove(&(town, job));
+                    } else {
+                        self.jobs_off.insert((town, job));
+                    }
+                }
+            }
             "GET_DISCIPLE_TYPE" => {
                 let trade = self.trade_of(s.pop().bits);
                 s.push(Value::int(trade as i32));
@@ -1134,18 +1212,28 @@ impl Host for World {
                 s.pop();
             }
             "SET_OBJECTIVE_WITH_TONS_OF_PARAMETERS" => {
-                // Come SET_OBJECTIVE, con altri tredici valori (premi, scadenze?) che non
-                // cambiano ciò che si vede.
-                (0..13).for_each(|_| {
+                // Come SET_OBJECTIVE, con testo e numero; degli altri undici valori (premi,
+                // scadenze?) nessuno cambia ciò che si vede.
+                (0..10).for_each(|_| {
                     s.pop();
                 });
-                self.objectives.show(s.pop().bits, true);
+                let (value, line) = (number(s), s.pop().bits as usize);
+                s.pop();
+                let id = s.pop().bits;
+                self.objectives.describe(id, line, value);
+                self.objectives.progress(id, 0.0);
+                self.objectives.show(id, true);
                 s.pop();
             }
             "SET_OBJETIVE_CURRENT" => {
                 let current = number(s);
                 self.objectives.progress(s.pop().bits, current);
                 s.pop();
+            }
+            "HAS_OBJECTIVE_BEEN_MET" => {
+                let met = self.objectives.met(s.pop().bits);
+                s.pop();
+                s.push(Value::bool(met));
             }
             "SET_OBJECTIVE_PARENT" => {
                 let (parent, id) = (s.pop().bits, s.pop().bits);
@@ -1299,7 +1387,11 @@ impl Host for World {
             "CALL_BUILDING_IN_TOWN" => {
                 s.pop();
                 let (built, town, kind) = (number(s), s.pop().bits, s.pop().bits);
-                let found = self.building(kind, town, built);
+                // La prima delle due funzioni con questo nome cerca un cantiere.
+                let found = match id {
+                    71 => self.unfinished(kind, town, built),
+                    _ => self.building(kind, town, built),
+                };
                 if found.is_none() {
                     *self.missing.entry(id).or_default() += 1;
                 }
@@ -1360,7 +1452,10 @@ impl Host for World {
                 s.pop();
                 self.hand.clicked = None;
             }
-            "EMPTY_PLAYER_HAND" => self.hand.emptied = true,
+            "EMPTY_PLAYER_HAND" => {
+                self.hand.emptied = true;
+                self.drop_plan();
+            }
             "SET_ID_PICKUPABLE" => {
                 let (id, allowed) = (s.pop().bits, s.pop().bits != 0);
                 if let Some(t) = self.things.get_mut(&id) {

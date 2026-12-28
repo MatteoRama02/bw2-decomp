@@ -536,14 +536,21 @@ impl Actors {
             // I modelli guardano verso -z.
             let turn = [-f.facing[1], f.facing[0]];
             let [x, y, z] = f.position;
-            let sunk = (1.0 - f.rise) * skin.bounds.1.y * f.scale;
+            // Le case crescono dal basso, i raccolti spuntano dal terreno.
+            let house = f.rise < 1.0 && f.model.contains("abode");
+            let sunk = if house { 0.0 } else { 1.0 - f.rise } * skin.bounds.1.y * f.scale;
+            let mood = if house {
+                -f.rise * skin.bounds.1.y
+            } else {
+                f.virtue.abs()
+            };
             let place = [x, y - sunk, z, f.scale, turn[0], turn[1]];
             let distance = centre.distance(eye);
             let level = DETAIL.iter().filter(|&&d| distance > d).count();
             let mut show = |model: &str, levels: usize, base: u32| {
                 place.iter().for_each(|v| instances.extend(v.to_le_bytes()));
                 instances.extend(base.to_le_bytes());
-                instances.extend(f.virtue.abs().to_le_bytes());
+                instances.extend(mood.to_le_bytes());
                 let level = level.min(levels - 1);
                 self.shown.push((model.to_owned(), level, f.virtue));
             };

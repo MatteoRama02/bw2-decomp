@@ -44,6 +44,11 @@ pub struct Site {
 /// `TUT_StoragePit`. Per gli altri edifici non c'è una prova altrettanto chiara.
 fn building(name: &str) -> Option<u32> {
     match name.split_once("_ABODE_")?.1 {
+        "A" => Some(0),
+        "B" => Some(1),
+        "C" => Some(2),
+        "D" => Some(3),
+        "E" => Some(4),
         "STORAGE_PIT" => Some(7),
         "CREATURE_PEN" => Some(13),
         _ => None,
@@ -59,6 +64,8 @@ pub struct Map {
     pub unresolved: BTreeMap<String, usize>,
     /// Edifici, alberi e campi come li vedono gli script, cantieri compresi.
     pub sites: Vec<Site>,
+    /// Numero della città di chi gioca.
+    pub player_town: Option<u32>,
     towers: BTreeMap<u32, Tower>,
     segments: Vec<Segment>,
 }
@@ -218,6 +225,9 @@ impl Map {
     }
 
     fn add_town(&mut self, args: &[String]) {
+        if args.get(2).is_some_and(|owner| owner == "PLAYER_ONE") {
+            self.player_town = id(args, 0);
+        }
         if let Some(Object { x, z, .. }) = object(args, 1, String::new(), 0.0, 1.0) {
             self.sites.push(Site {
                 kind: TOWN,

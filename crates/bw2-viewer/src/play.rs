@@ -121,6 +121,7 @@ impl Show {
         world.sounds.lengths = library.lengths();
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
+        world.player_town = scene.player_town;
         world.water = scene.terrain.water;
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
@@ -389,7 +390,25 @@ impl Show {
             .things()
             .iter()
             .filter(|(_, t)| !t.limbo && !t.is_still());
-        things.filter_map(figure).flatten().collect()
+        let mut all: Vec<Figure> = things.filter_map(figure).flatten().collect();
+        // La pianta che si può prendere, in miniatura sul Centro città: gira su se stessa.
+        all.extend(world.blueprint().map(|(model, position)| Figure {
+            model,
+            clip: String::new(),
+            time: 0.0,
+            position,
+            facing: (world.motion() * 0.8).sin_cos().into(),
+            scale: 0.35,
+            id: None,
+            person: false,
+            tilt: glam::Quat::IDENTITY,
+            virtue: 0.0,
+            rise: 1.0,
+            tool: None,
+            holder: None,
+            fading: None,
+        }));
+        all
     }
 
     /// Elenca le funzioni del gioco che la scena ha chiesto e che non esistono ancora.

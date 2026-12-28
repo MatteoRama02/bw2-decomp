@@ -302,6 +302,14 @@ fn named(w: &mut World, name: &str, arguments: &[Value]) -> Stack {
     w.call(id.unwrap(), &mut s);
     s
 }
+/// Delle due `CALL_BUILDING_IN_TOWN`, quella che cerca edifici finiti.
+fn finished(w: &mut World, arguments: &[Value]) -> Stack {
+    let mut s = Stack::default();
+    arguments.iter().for_each(|&a| s.push(a));
+    w.call(453, &mut s);
+    s
+}
+
 fn floats(values: &[f32]) -> Vec<Value> {
     values.iter().map(|&v| Value::float(v)).collect()
 }
@@ -1176,7 +1184,7 @@ fn towns_have_fields_and_buildings() {
     assert_eq!(named(&mut w, "CALL_IN", &field).pop().bits, 0);
     let mut pen = |built| {
         let ask = [Value::int(13), town, Value::float(built), Value::int(0)];
-        named(&mut w, "CALL_BUILDING_IN_TOWN", &ask).pop().bits
+        finished(&mut w, &ask).pop().bits
     };
     assert_eq!(pen(1.0), 0);
     assert_ne!(pen(0.5), 0);
@@ -1300,7 +1308,7 @@ fn village() -> (World, Value, Value) {
     ];
     let town = named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(3.0)]).pop();
     let ask = [Value::int(7), town, Value::float(1.0), Value::int(0)];
-    let pit = named(&mut w, "CALL_BUILDING_IN_TOWN", &ask).pop();
+    let pit = finished(&mut w, &ask).pop();
     (w, town, pit)
 }
 
@@ -1417,4 +1425,173 @@ fn only_people_thrown_hard_are_flying() {
     };
     assert!(!flying(3.0));
     assert!(flying(20.0));
+}
+
+/// La città di `village`, di chi gioca, con la casa C da prendere e del legno nel Magazzino.
+fn capital(wood: f32) -> (World, Value, Value) {
+    let (mut w, town, pit) = village();
+    w.player_town = Some(3);
+    named(
+        &mut w,
+        "SET_BUILD_MENU_OVERRIDE",
+        &[1, 2, 1].map(Value::int),
+    );
+    let add = [Value::int(1), Value::float(wood), pit];
+    named(&mut w, "ADD_RESOURCE", &add);
+    assert_eq!(stored(&mut w, 1, pit), wood);
+    (w, town, pit)
+}
+
+fn point(w: &mut World, x: f32, z: f32) {
+    w.hand.position = [x, 0.0, z];
+    w.advance(0.02);
+}
+
+/// Stacca una pianta dal Centro città e la porta in un punto.
+fn plan(w: &mut World, x: f32, z: f32) -> u32 {
+    point(w, 0.0, 0.0);
+    assert!(w.start_building());
+    point(w, x, z);
+    w.let_go(false);
+    point(w, x, z);
+    w.hand.held.unwrap()
+}
+
+fn houses(w: &mut World, town: Value, built: f32) -> f32 {
+    let ask = [
+        Value::int(2),
+        Value::int(2),
+        town,
+        Value::float(built),
+        Value::int(1),
+        Value::int(0),
+    ];
+    named(w, "GET_NUMBER_TYPES_IN_OBJECT", &ask).pop().as_f32()
+}
+
+#[test]
+fn a_house_is_pulled_off_the_town_centre_and_placed_with_a_second_click() {
+    let (mut w, town, _) = capital(0.0);
+    assert!(w.blueprint().is_some());
+    // Un clic senza trascinare non stacca niente.
+    point(&mut w, 0.0, 0.0);
+    assert!(w.start_building());
+    w.let_go(true);
+    point(&mut w, 0.0, 30.0);
+    assert_eq!(w.hand.held, None);
+
+    let house = plan(&mut w, 3.0, 3.0);
+    let placeable = |w: &mut World| is(w, "GET_OBJECT_IN_HAND_PLACEABLE", &[]);
+    assert!(!placeable(&mut w), "sopra il Centro città");
+    assert!(w.start_building());
+    assert_eq!(w.hand.held, Some(house), "resta in mano");
+    point(&mut w, 0.0, 500.0);
+    assert!(!placeable(&mut w), "fuori dall'influenza");
+    point(&mut w, 0.0, 30.0);
+    assert!(placeable(&mut w));
+    assert_eq!(houses(&mut w, town, 0.0), 0.0);
+    assert!(w.start_building());
+    assert_eq!(w.hand.held, None);
+    assert_eq!(houses(&mut w, town, 0.0), 1.0);
+    assert_eq!(houses(&mut w, town, 1.0), 0.0);
+    // L'altra funzione con lo stesso nome trova i cantieri.
+    let ask = [Value::int(2), town, Value::float(0.99), Value::int(0)];
+    let site = named(&mut w, "CALL_BUILDING_IN_TOWN", &ask).pop();
+    assert_eq!(site.bits, house);
+}
+
+#[test]
+fn shaking_the_hand_throws_the_plan_away() {
+    let (mut w, ..) = capital(0.0);
+    let house = plan(&mut w, 0.0, 30.0);
+    for i in 0..10 {
+        w.advance(0.1);
+        point(&mut w, if i % 2 == 0 { 4.0 } else { -4.0 }, 30.0);
+    }
+    assert_eq!(w.hand.held, None);
+    assert!(!w.things().contains_key(&house));
+}
+
+#[test]
+fn townspeople_build_when_there_is_wood_and_the_job_is_allowed() {
+    let (mut w, town, pit) = capital(400.0);
+    let p = villager(&mut w, 1.0);
+    named(&mut w, "FLOCK_ATTACH", &[p, town, Value::int(0)]);
+    named(&mut w, "RELEASE_FROM_SCRIPT", &[p]);
+    let job = |w: &mut World, free| {
+        let ask = [Value::int(free), town, Value::int(12)];
+        named(w, "SET_TOWN_JOB_AVAILABILITY", &ask);
+    };
+    job(&mut w, 0);
+    plan(&mut w, 0.0, 30.0);
+    w.start_building();
+    seconds(&mut w, 300.0);
+    assert_eq!(stored(&mut w, 1, pit), 400.0);
+    job(&mut w, 1);
+    seconds(&mut w, 1200.0);
+    assert_eq!(houses(&mut w, town, 1.0), 1.0);
+    // Una casa C costa 320.
+    assert!((stored(&mut w, 1, pit) - 80.0).abs() < 1.0);
+    assert_eq!(named(&mut w, "GET_DISCIPLE_TYPE", &[p]).pop().bits, 0);
+}
+
+#[test]
+fn a_tree_on_a_site_becomes_its_wood_pile_and_the_hand_builds_with_it() {
+    let (mut w, town, _) = capital(0.0);
+    let house = plan(&mut w, 0.0, 30.0);
+    w.start_building();
+    let tree = w.uprooted(&("m_tree".into(), [30.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+    w.hand.held = Some(tree);
+    w.hand.position = [1.0, 0.0, 30.0];
+    w.let_go(false);
+    let site = Value {
+        bits: house,
+        ..town
+    };
+    let ask = [Value::int(1), site];
+    let pile = named(&mut w, "CALL_BUILDING_RESOURCE_IN_TOWN", &ask).pop();
+    assert!(stored(&mut w, 1, pile) > 320.0);
+    // Tenendo premuto la casa cresce, lasciando si ferma.
+    assert!(w.start_building());
+    seconds(&mut w, 2.0);
+    w.let_go(false);
+    let built = |w: &mut World| {
+        named(w, "GET_PROPERTY", &[Value::int(23), site])
+            .pop()
+            .as_f32()
+    };
+    let half = built(&mut w);
+    assert!(half > 0.1 && half < 0.9);
+    seconds(&mut w, 2.0);
+    assert_eq!(built(&mut w), half);
+    assert!(w.start_building());
+    seconds(&mut w, 10.0);
+    assert_eq!(built(&mut w), 1.0);
+    assert!(!w.things().contains_key(&pile.bits));
+}
+
+#[test]
+fn a_couple_has_children() {
+    let (mut w, town, _) = capital(0.0);
+    let mut join = |sub, x| {
+        let mut new = vec![Value::int(4), Value::int(sub)];
+        new.extend(floats(&[x, 0.0, 0.0]));
+        let p = named(&mut w, "CREATE", &new).pop();
+        named(&mut w, "FLOCK_ATTACH", &[p, town, Value::int(0)]);
+        named(&mut w, "RELEASE_FROM_SCRIPT", &[p]);
+        p
+    };
+    let (woman, man) = (join(21, 1.0), join(24, 40.0));
+    let male = |w: &mut World, p| is(w, "SEX_IS_MALE", &[p]);
+    assert!(male(&mut w, man) && !male(&mut w, woman));
+    drop_at(&mut w, woman, 39.0);
+    let trade = named(&mut w, "GET_DISCIPLE_TYPE", &[woman]).pop();
+    assert_eq!(trade.bits, 5);
+    let size = |w: &mut World| named(w, "ID_SIZE", &[town]).pop().as_f32();
+    assert_eq!(size(&mut w), 2.0);
+    seconds(&mut w, 60.0);
+    assert!(size(&mut w) > 2.0);
+    // Senza case il posto finisce.
+    seconds(&mut w, 3000.0);
+    assert_eq!(size(&mut w), 40.0);
 }

@@ -572,6 +572,9 @@ impl Hand {
         let over = self.over;
         let id = over.and_then(|t| self.thing(t));
         if let Some(w) = world.as_deref_mut() {
+            if w.hand.planning() {
+                return w.start_building();
+            }
             // Ciò che non si può sollevare, come un campo, lo riconosce il mondo.
             let still = || w.hand.over.filter(|_| over.is_none());
             let mut id = id.or_else(still);
@@ -589,6 +592,9 @@ impl Hand {
             }
             if let Some(grain) = id.filter(|_| over.is_none()).and_then(|id| w.reap(id)) {
                 self.hold_new(grain, w, bounds);
+                return true;
+            }
+            if over.is_none() && w.start_building() {
                 return true;
             }
         }

@@ -76,6 +76,7 @@ pub struct Scene {
     pub effects: Option<Effects>,
     /// Edifici, alberi e campi che gli script possono cercare.
     pub fixtures: Vec<Fixture>,
+    pub player_town: Option<u32>,
     pub effect_files: Option<(Archive<File>, Files)>,
     pub ground: Rc<Terrain>,
 }
@@ -169,6 +170,7 @@ impl Scene {
             demos: HashMap::new(),
             effects: None,
             fixtures: Vec::new(),
+            player_town: None,
             effect_files: None,
             ground: terrain.clone(),
         };
@@ -316,6 +318,7 @@ impl Scene {
                 .or_default()
                 .push(instance(o, terrain));
         }
+        self.player_town = map.player_town;
         self.add_fixtures(map, terrain, &mut archive, index)?;
         let (mut placed, mut missing) = (0, Vec::new());
         for (name, instances) in groups {

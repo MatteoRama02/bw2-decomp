@@ -1,10 +1,14 @@
 //! La città: abitanti, scorte e mestieri. Le quantità sono scelte a occhio, non quelle del gioco.
 
-use crate::{distance, fixture::Placed, thing, Act, Thing, Vec3, World};
+use crate::{distance, fixture::Placed, thing, Thing, Vec3, World};
 
-/// Mestieri dei Discepoli, come li numerano gli script; 4 è chi procrea, 5 chi costruisce.
+/// Mestieri dei Discepoli, come li numerano gli script.
 pub const FARMER: u32 = 1;
 pub const FORESTER: u32 = 2;
+pub const BUILDER: u32 = 4;
+pub const BREEDER: u32 = 5;
+/// Chi dà una mano a un cantiere senza essere un Discepolo: per gli script non ha mestiere.
+pub(crate) const HELPER: u32 = u32::MAX;
 /// Risorse, come le numerano gli script.
 pub(crate) const FOOD: u32 = 0;
 pub(crate) const WOOD: u32 = 1;
@@ -26,13 +30,21 @@ const PIT: f32 = 9.0;
 const FURROW: f32 = 3.5;
 const TRUNK: f32 = 5.0;
 
+/// Fin dove si vede chi è dell'altro sesso.
+const COUPLE: f32 = 3.5;
+/// Secondi fra una nascita e l'altra di chi procrea.
+const COURTSHIP: f32 = 20.0;
+
 /// A che punto è un Discepolo.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Labour {
     Going,
     /// Lavora fino a quell'istante.
     Working(f32),
-    Carrying,
+    /// Va a prendere legno al Magazzino.
+    Fetching,
+    /// Porta a destinazione quella quantità.
+    Carrying(f32),
 }
 
 /// Il mestiere e il posto in cui è stato assegnato.
@@ -43,7 +55,7 @@ pub(crate) struct Trade {
     pub labour: Option<Labour>,
 }
 
-fn flat(a: Vec3, b: Vec3) -> f32 {
+pub(crate) fn flat(a: Vec3, b: Vec3) -> f32 {
     distance([a[0], 0.0, a[2]], [b[0], 0.0, b[2]])
 }
 
@@ -84,6 +96,7 @@ impl World {
         let free = self.things.iter().filter(|(_, t)| {
             t.kind == thing::VILLAGER
                 && !t.limbo
+                && !t.carried
                 && !t.is_dead()
                 && (busy == 0 || t.trade.as_ref().is_none_or(|j| j.kind != busy))
         });
@@ -96,17 +109,105 @@ impl World {
     /// Mestiere di qualcuno; per chi è in mano, quello che avrebbe lasciandolo lì.
     pub(crate) fn trade_of(&self, id: u32) -> u32 {
         if self.hand.held == Some(id) {
-            return self.trade_at(self.hand.position).unwrap_or(0);
+            return self.trade_at(self.hand.position, id).unwrap_or(0);
         }
         let trade = self.things.get(&id).and_then(|t| t.trade.as_ref());
-        trade.map_or(0, |t| t.kind)
+        trade.map_or(0, |t| if t.kind == HELPER { 0 } else { t.kind })
     }
 
-    fn trade_at(&self, at: Vec3) -> Option<u32> {
+    fn trade_at(&self, at: Vec3, who: u32) -> Option<u32> {
+        if self.site_near(at).is_some() {
+            return Some(BUILDER);
+        }
         if self.in_field(at) {
             return Some(FARMER);
         }
-        self.tree_near(at, TRUNK).map(|_| FORESTER)
+        if self.tree_near(at, TRUNK).is_some() {
+            return Some(FORESTER);
+        }
+        self.partner(at, who, COUPLE).map(|_| BREEDER)
+    }
+
+    /// Adulto dell'altro sesso più vicino a un punto, della stessa città.
+    fn partner(&self, at: Vec3, who: u32, reach: f32) -> Option<u32> {
+        let one = self.things.get(&who)?;
+        let town = one.town?;
+        let others = self.things.iter().filter(|(&id, t)| {
+            id != who
+                && t.kind == thing::VILLAGER
+                && t.town == Some(town)
+                && !(t.limbo || t.carried || t.is_dead())
+                && t.is_male() != one.is_male()
+        });
+        others
+            .map(|(&id, t)| (flat(t.position, at), id))
+            .filter(|(d, _)| *d < reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    /// Un passo di chi procrea: raggiunge qualcuno, si baciano e nasce un bambino.
+    fn court(&mut self, id: u32, trade: &Trade, town: Option<u32>) -> Option<Labour> {
+        let here = self.things.get(&id)?.position;
+        match trade.labour {
+            Some(Labour::Working(end)) if self.clock < end => trade.labour,
+            Some(Labour::Working(_)) => {
+                self.birth(here, town);
+                if let Some(t) = self.things.get_mut(&id) {
+                    t.act = None;
+                }
+                None
+            }
+            Some(Labour::Going) => {
+                let other = self.partner(here, id, COUPLE)?;
+                let place = self.things[&other].position;
+                let male = self.things[&id].is_male();
+                for (one, to, man) in [(id, place, male), (other, here, !male)] {
+                    let Some(t) = self.things.get_mut(&one) else {
+                        continue;
+                    };
+                    // Chi lavora non si interrompe.
+                    if one == other && (t.busy() || t.trade.is_some() || t.scripted) {
+                        continue;
+                    }
+                    t.face(to);
+                    let clip = if man { "man" } else { "woman" };
+                    t.act = Some(crate::Act {
+                        clip: format!("a_p_couple_kiss_{clip}"),
+                        time: 0.0,
+                        loops: 1.0,
+                    });
+                }
+                Some(Labour::Working(self.clock + COURTSHIP))
+            }
+            _ => {
+                let other = self.partner(trade.place, id, f32::MAX)?;
+                let to = self.things[&other].position;
+                let away = flat(here, to).max(0.1);
+                let to = std::array::from_fn(|i| to[i] + (here[i] - to[i]) / away * 0.8);
+                self.send(id, to);
+                Some(Labour::Going)
+            }
+        }
+    }
+
+    /// Nasce un bambino, se nelle case c'è posto.
+    fn birth(&mut self, at: Vec3, town: Option<u32>) {
+        let lives = |t: &&Thing| t.is_person() && t.town == town && !t.is_dead();
+        if self.things.values().filter(lives).count() >= self.beds(town) {
+            return;
+        }
+        let near = self.things.values().filter(lives);
+        // Il popolo è quello dei genitori: sette mestieri ciascuno, il primo è femminile.
+        let tribe = near
+            .filter(|t| t.kind == thing::VILLAGER && t.sub_kind < 35)
+            .min_by(|a, b| flat(a.position, at).total_cmp(&flat(b.position, at)))
+            .map_or(21, |t| t.sub_kind / 7 * 7);
+        let sub = tribe + if self.random(0.0, 1.0) < 1.0 { 0 } else { 3 };
+        let mut child = Thing::new(thing::CHILD, sub, [at[0] + 1.0, at[1], at[2] + 1.0]);
+        child.town = town;
+        let id = self.new_id().bits;
+        self.things.insert(id, child);
     }
 
     /// Vero fra le spighe di un campo.
@@ -189,6 +290,10 @@ impl World {
 
     /// La mano lascia ciò che teneva: cibo e legno nel Magazzino, le persone al lavoro.
     pub(crate) fn put_down(&mut self) {
+        // Una pianta non cade di mano: si posa con un altro clic.
+        if self.hand.plan.is_some() {
+            return;
+        }
         let Some(id) = self.hand.held.take() else {
             return;
         };
@@ -200,7 +305,7 @@ impl World {
             thing::TREE => (WOOD, TREE_WOOD * t.scale()),
             _ if t.is_grain() => (FOOD, t.stored(FOOD)),
             thing::VILLAGER if !t.is_dead() => {
-                let kind = self.trade_at(at);
+                let kind = self.trade_at(at, id);
                 let labour = None;
                 if let Some(t) = self.things.get_mut(&id) {
                     t.trade = kind.map(|kind| Trade {
@@ -214,7 +319,11 @@ impl World {
             }
             _ => return,
         };
-        if let Some(storage) = self.storage_near(at) {
+        let site = self.site_near(at).filter(|_| load.0 == WOOD);
+        if let Some(site) = site {
+            self.stack(site, load.1);
+            self.remove(id);
+        } else if let Some(storage) = self.storage_near(at) {
             if let Some(s) = self.things.get_mut(&storage) {
                 s.store(load.0, load.1);
             }
@@ -246,6 +355,16 @@ impl World {
             return;
         };
         let (clip, tool, load) = match trade.kind {
+            BREEDER => {
+                let next = self.court(id, &trade, town);
+                self.set_labour(id, next);
+                return;
+            }
+            BUILDER | HELPER => {
+                let next = self.build(id, &trade, town);
+                self.set_labour(id, next);
+                return;
+            }
             FARMER => ("a_p_farmer_harvesting", "m_genericscythe", FOOD),
             _ => ("a_p_chopping_tree", "m_genericaxe", WOOD),
         };
@@ -264,14 +383,7 @@ impl World {
                 Labour::Going
             }
             Some(Labour::Going) => {
-                if let Some(t) = self.things.get_mut(&id) {
-                    t.act = Some(Act {
-                        clip: clip.to_owned(),
-                        time: 0.0,
-                        loops: -1.0,
-                    });
-                    t.tool = Some(tool);
-                }
+                self.perform(id, clip, tool);
                 Labour::Working(self.clock + SHIFT)
             }
             Some(Labour::Working(end)) if self.clock < end => return,
@@ -281,12 +393,13 @@ impl World {
                     return;
                 };
                 self.send(id, to);
-                Labour::Carrying
+                Labour::Carrying(LOAD)
             }
-            Some(Labour::Carrying) => {
+            Some(Labour::Fetching) => return,
+            Some(Labour::Carrying(amount)) => {
                 let storage = self.storage_of(town);
                 if let Some(s) = storage.and_then(|s| self.things.get_mut(&s)) {
-                    s.store(load, LOAD);
+                    s.store(load, amount);
                 }
                 self.set_labour(id, None);
                 return;
@@ -302,13 +415,18 @@ impl World {
         }
     }
 
-    fn storage_of(&mut self, town: Option<u32>) -> Option<u32> {
+    pub(crate) fn storage_of(&mut self, town: Option<u32>) -> Option<u32> {
         let town = self.town(town?)?;
         self.building(STORAGE, town, 1.0)
     }
 }
 
 impl Thing {
+    /// Vero per gli uomini; dei personaggi con un nome non si sa.
+    pub(crate) fn is_male(&self) -> bool {
+        self.sub_kind >= 35 || self.sub_kind % 7 != 0
+    }
+
     fn is_grain(&self) -> bool {
         self.kind == thing::MOBILE && self.sub_kind == GRAIN && self.stored(FOOD) > 0.0
     }

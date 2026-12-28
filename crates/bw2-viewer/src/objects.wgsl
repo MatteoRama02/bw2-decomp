@@ -55,7 +55,10 @@ struct ActorOut { @builtin(position) clip: vec4<f32>, @location(0) world: vec3<f
     }
     let q = vec4(p, 1.0);
     let m = vec4(n, 0.0);
-    let o = placed(vec3(dot(x, q), dot(y, q), dot(z, q)), vec3(dot(x, m), dot(y, m), dot(z, m)), uv, place, turn);
+    var height = dot(y, q);
+    // Un valore negativo è l'altezza a cui è arrivata una casa in costruzione.
+    if (mood < 0.0) { height = min(height, -mood); }
+    let o = placed(vec3(dot(x, q), height, dot(z, q)), vec3(dot(x, m), dot(y, m), dot(z, m)), uv, place, turn);
     return ActorOut(o.clip, o.world, o.normal, o.uv, mood);
 }
 

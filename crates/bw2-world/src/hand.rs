@@ -1,6 +1,7 @@
 //! La mano di chi gioca, come la vedono gli script.
 
 use crate::{
+    building::{Pull, Shake},
     tame::Press,
     thing::{ABODE, HEALTH, PITCH},
     Vec3, World,
@@ -40,11 +41,22 @@ pub struct Hand {
     pub(crate) icon_shown: bool,
     /// Comando indicato dall'icona e variante.
     pub(crate) icon: (u32, u32),
+    /// Pianta di un edificio in mano, e quella che si sta staccando.
+    pub(crate) plan: Option<u32>,
+    pub(crate) pull: Option<Pull>,
+    pub(crate) shake: Shake,
+    /// Cantiere che la mano sta costruendo.
+    pub(crate) raising: Option<u32>,
     /// Comando che chi gioca sta usando.
     pub action: Option<u32>,
 }
 
 impl Hand {
+    /// Porta una pianta, che non si comporta come un oggetto.
+    pub fn planning(&self) -> bool {
+        self.plan.is_some()
+    }
+
     /// Vero subito dopo uno schiaffo.
     pub fn slapping(&self) -> bool {
         self.rubbed < 0.0

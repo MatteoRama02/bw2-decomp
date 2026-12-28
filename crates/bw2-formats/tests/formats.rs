@@ -129,7 +129,7 @@ fn map_towns_own_buildings_and_fields() {
         [
             (TOWN, Some(2), None),
             (ABODE, Some(2), Some(13)),
-            (ABODE, Some(2), None),
+            (ABODE, Some(2), Some(0)),
             (ROCK, None, None),
         ]
     );

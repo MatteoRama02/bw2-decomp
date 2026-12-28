@@ -46,10 +46,10 @@ impl World {
             .filter(|(d, _)| *d <= reach)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let limit = thing.map_or(reach, |(d, _)| d);
-        // Il sottotipo degli oggetti dell'isola non è noto: si trovano solo se va bene chiunque.
+        // Il sottotipo si conosce solo per alcuni edifici; gli altri si trovano se va bene chiunque.
         let fixtures = self.fixtures.iter().enumerate();
         let fixture = fixtures
-            .filter(|(_, f)| f.kind == kind && sub == ANY)
+            .filter(|(_, f)| f.kind == kind && (sub == ANY || f.building == Some(sub)))
             .map(|(i, f)| (flat(f.position), i))
             .filter(|(d, _)| *d <= limit)
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -84,6 +84,13 @@ impl World {
             })?;
         self.things.get_mut(&id)?.called = true;
         Some(id)
+    }
+
+    /// Un cantiere di una città, costruito al massimo fino al punto chiesto.
+    pub(crate) fn unfinished(&self, building: u32, town: u32, built: f32) -> Option<u32> {
+        let town = self.things.get(&town)?.town;
+        let under = |t: &Thing| t.property(thing::BUILT).as_f32() <= built;
+        self.first(|t| t.building == Some(building) && t.town == town && t.is_site() && under(t))
     }
 
     /// Un edificio di una città, costruito almeno fino al punto chiesto.
@@ -143,7 +150,7 @@ impl World {
 
 impl Thing {
     fn from_fixture(f: Fixture) -> Self {
-        let mut t = Self::new(f.kind, 0, f.position);
+        let mut t = Self::new(f.kind, f.building.unwrap_or(0), f.position);
         t.door = f.door;
         (t.town, t.building) = (f.town, f.building);
         t.set_property(thing::BUILT, bw2_script::vm::Value::float(f.built), None);

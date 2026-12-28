@@ -27,7 +27,7 @@ pub(crate) const VILLAGER: u32 = 4;
 pub(crate) const CHILD: u32 = 5;
 pub(crate) const ANIMAL: u32 = 6;
 pub(crate) const MOBILE: u32 = 8;
-const RESOURCE: u32 = 16;
+pub(crate) const RESOURCE: u32 = 16;
 pub(crate) const TOWN: u32 = 9;
 pub(crate) const TREE: u32 = 22;
 pub(crate) const ROCK: u32 = 33;
@@ -191,6 +191,8 @@ pub struct Thing {
     pub(crate) town: Option<u32>,
     pub(crate) building: Option<u32>,
     pub(crate) trade: Option<Trade>,
+    /// Cantiere di cui è la catasta.
+    pub(crate) serves: Option<u32>,
     /// Lo comanda uno script: da solo non fa niente.
     pub(crate) scripted: bool,
 }
@@ -234,6 +236,7 @@ impl Thing {
             town: None,
             building: None,
             trade: None,
+            serves: None,
             scripted: false,
         }
     }
@@ -299,7 +302,9 @@ impl Thing {
     /// Parte che sporge dal terreno, da 0 a 1: case in costruzione e raccolti.
     pub fn rise(&self) -> f32 {
         let built = self.properties.get(&BUILT).map_or(1.0, |v| v.as_f32());
-        (built * self.growth).clamp(0.0, 1.0)
+        // Di un cantiere si vedono almeno le fondamenta.
+        let least = if self.is_site() { 0.12 } else { 0.0 };
+        (built * self.growth).clamp(least, 1.0)
     }
 
     /// Quanto è caduto, in radianti: accelera fino a terra.

@@ -54,6 +54,10 @@ impl Objectives {
         self.0.entry(id).or_default().current = current;
     }
 
+    pub(crate) fn met(&self, id: u32) -> bool {
+        self.0.get(&id).is_some_and(|o| o.current >= 1.0)
+    }
+
     pub(crate) fn nest(&mut self, id: u32, parent: u32) {
         self.0.entry(id).or_default().parent = Some(parent);
     }

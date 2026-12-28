@@ -7,6 +7,7 @@ pub mod model;
 pub mod names;
 pub mod rle;
 pub mod terrain;
+pub mod walls;
 
 use std::{fmt, io};
 

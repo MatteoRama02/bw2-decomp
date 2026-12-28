@@ -1,6 +1,9 @@
 //! Oggetti delle isole: file di testo `.bwe` con un comando per riga.
 
-use crate::names;
+use crate::{
+    names,
+    walls::{self, Paths, Segment, Tower},
+};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +24,8 @@ pub struct Map {
     pub camera: Option<[f32; 6]>,
     /// Nomi senza un modello conosciuto, con il numero di oggetti.
     pub unresolved: BTreeMap<String, usize>,
+    towers: BTreeMap<u32, Tower>,
+    segments: Vec<Segment>,
 }
 
 /// `NOME(a, "b, c", d)` diventa (`NOME`, [a, `b, c`, d]).
@@ -48,6 +53,10 @@ fn thousandths(args: &[String], i: usize) -> Option<f32> {
     number(args, i).map(|v| v / 1000.0)
 }
 
+fn id(args: &[String], i: usize) -> Option<u32> {
+    args.get(i)?.parse().ok()
+}
+
 fn object(args: &[String], at: usize, model: String, rotation: f32, scale: f32) -> Option<Object> {
     let (x, z) = args.get(at)?.split_once(',')?;
     Some(Object {
@@ -64,7 +73,59 @@ fn tree_model(name: &str) -> String {
     format!("m_tree_{species}")
 }
 
+/// Lato del modello di grano.
+const WHEAT: f32 = 7.74;
+
 impl Map {
+    fn add_tower(&mut self, a: &[String]) {
+        let tower = || {
+            let place = object(a, 2, String::new(), thousandths(a, 4)?, 1.0)?;
+            let (civilisation, kind) = a.get(3)?.split_once("_ABODE_")?;
+            Some(Tower {
+                x: place.x,
+                z: place.z,
+                civilisation: civilisation.to_lowercase(),
+                rotation: place.rotation,
+                partner: if kind == "GATEHOUSE" {
+                    Some(id(a, 5)?)
+                } else {
+                    None
+                },
+            })
+        };
+        if let (Some(id), Some(tower)) = (id(a, 1), tower()) {
+            self.towers.insert(id, tower);
+        }
+    }
+
+    /// Un campo è un quadrato: il quinto argomento è il lato.
+    fn add_field(&mut self, a: &[String]) {
+        let Some(side) = number(a, 4).filter(|s| (1.0..200.0).contains(s)) else {
+            return;
+        };
+        let Some(centre) = object(a, 1, "m_crop_wheat_n".into(), 0.0, 1.0) else {
+            return;
+        };
+        let count = (side / WHEAT).ceil();
+        let step = side / count;
+        for i in 0..(count * count) as usize {
+            let (row, column) = ((i / count as usize) as f32, (i % count as usize) as f32);
+            self.objects.push(Object {
+                x: centre.x + (column + 0.5) * step - side / 2.0,
+                z: centre.z + (row + 0.5) * step - side / 2.0,
+                scale: step / WHEAT,
+                ..centre.clone()
+            });
+        }
+    }
+
+    /// Aggiunge torri, porte e mura; i tracciati stanno nel file `.wal`.
+    pub fn build_walls(&mut self, paths: &Paths) {
+        self.objects.extend(walls::towers(&self.towers));
+        self.objects
+            .extend(walls::pieces(&self.towers, &self.segments, paths));
+    }
+
     fn add_named(
         &mut self,
         args: &[String],
@@ -111,7 +172,13 @@ impl Map {
                 | "CREATE_EPIC_WONDER" => {
                     map.add_named(&a, 1, 2, thousandths(&a, 3), thousandths(&a, 4));
                 }
-                "CREATE_WALL_BUILDING" => map.add_named(&a, 2, 3, thousandths(&a, 5), Some(1.0)),
+                "CREATE_WALL_BUILDING" => map.add_tower(&a),
+                "CREATE_WALL_SEGMENT" if number(&a, 3).is_none_or(|built| built >= 1.0) => {
+                    if let (Some(group), Some(from), Some(to)) = (id(&a, 0), id(&a, 1), id(&a, 2)) {
+                        map.segments.push(Segment { group, from, to });
+                    }
+                }
+                "CREATE_FIELD" => map.add_field(&a),
                 "CREATE_MOBILE_STATIC" => map.add_named(&a, 0, 1, number(&a, 4), number(&a, 6)),
                 "START_CAMERA_POS" => {
                     let v: Vec<f32> = (0..6).filter_map(|i| number(&a, i)).collect();

@@ -37,8 +37,6 @@ fn building(civ: &str, kind: &str) -> Option<Vec<String>> {
         "old_persons_home" => "retirement".into(),
         "ampitheatre" => "amphitheatre".into(),
         "lumbermill" if civ == "norse" => "_lumbermill".into(),
-        // Le ante hanno l'origine sul cardine, in un punto non ancora noto: la porta resta aperta.
-        "gatehouse" => "gatehouse_tech01".into(),
         "university" if civ == "aztec" => "study".into(),
         // Per il tempio greco non c'è un file con quel nome.
         "temple" if civ == "greek" => return None,
@@ -46,12 +44,6 @@ fn building(civ: &str, kind: &str) -> Option<Vec<String>> {
         "granary" | "prison" | "creche" | "smelter" | "temple" | "university" | "bathhouse"
         | "market_pot" | "market_statue" | "altar" | "graveyard" => kind.into(),
         "creature_pen" => return Some(vec!["m_creaturepen".into()]),
-        "walltower" => {
-            return Some(vec![
-                format!("m_{civ}towerbase_tech01"),
-                format!("m_{civ}tower_tech01"),
-            ])
-        }
         _ => return None,
     };
     Some(vec![format!("m_{civ}{suffix}")])
@@ -118,10 +110,6 @@ mod tests {
             ("GREEK_ABODE_A", "m_greekabode_a"),
             ("AZTEC_ABODE_A", "m_aztecabodea"),
             ("NORSE_ABODE_PUB", "m_norseinn"),
-            (
-                "AZTEC_ABODE_WALLTOWER",
-                "m_aztectowerbase_tech01+m_aztectower_tech01",
-            ),
             ("ABODE_EPIC_WONDER_SIREN", "m_wondersiren"),
             (
                 "ABODE_EMBELLISH_AZTEC_STATUE",

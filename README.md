@@ -15,7 +15,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
 | Modelli statici `.bwm` | 676 su 679 leggibili |
-| Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, edifici e rocce; mancano mura fra le torri, porte, campi e pochi altri oggetti |
+| Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, città, mura, campi e rocce; mancano pochi oggetti |
 | Modelli animati, audio | Da fare |
 | Fisica, regole di gioco, IA della creatura | Da fare |
 
@@ -84,6 +84,8 @@ Ogni livello ha texture di dettaglio, matrice di proiezione, colore e peso per c
 I `.bwe` sono testo: un comando per riga, per esempio `CREATE_TREE` con posizione, specie, rotazione in radianti e scala. In `CREATE_NAMED_FEATURE` rotazione e scala sono invece in millesimi, come in `CREATE_BUILDING`, dove il nono argomento è l'avanzamento dei lavori.
 
 La tabella fra nomi come `GREEK_ABODE_A` e i modelli non è in un file leggibile: `names.rs` la ricostruisce dai nomi dei file, quindi qualche abbinamento può essere sbagliato.
+
+I `.wal` contengono un blocco `Wall{gruppo}_{da}_{a}` per ogni tratto di mura: numero di punti e coordinate. Le porte sono due `CREATE_WALL_BUILDING` che si indicano a vicenda nell'ultimo argomento; quello prima è la rotazione. In `CREATE_FIELD` il quinto argomento è il lato del campo.
 
 I `.bwm` contengono un solo blocco `MODEL`: intestazione, materiali (448 byte), mesh (220), gruppi di triangoli (32), dichiarazione dei vertici (136), poi vertici e indici a 16 bit. Negli alberi la prima mesh è quella dettagliata, la seconda quella leggera, l'ultima l'ombra. La versione 5 è uguale alla 6, ma senza la dichiarazione dei vertici.
 

@@ -4,6 +4,7 @@ use bw2_formats::{
     map::Map,
     model::{self, Model, Vertex},
     terrain::Terrain,
+    walls,
 };
 use glam::Vec3;
 use std::{
@@ -140,7 +141,14 @@ impl Scene {
                 }
                 match fs::read(path.with_extension("bwe")) {
                     Ok(text) => {
-                        let map = Map::parse(&text.iter().map(|&b| b as char).collect::<String>());
+                        let mut map =
+                            Map::parse(&text.iter().map(|&b| b as char).collect::<String>());
+                        // Alcune isole non hanno mura.
+                        let paths = match fs::read(path.with_extension("wal")) {
+                            Ok(b) => walls::parse(&b)?,
+                            Err(_) => walls::Paths::new(),
+                        };
+                        map.build_walls(&paths);
                         scene.camera = map.camera;
                         scene.add_objects(&map, &terrain, archive, &index)?;
                     }
@@ -208,7 +216,9 @@ impl Scene {
                     indices: part.indices.clone(),
                     texture,
                     surface: match kind.as_str() {
-                        "_tree_" | "_plants_" | "_vines_" => Surface::Cutout,
+                        "_tree_" | "_plants_" | "_vines_" | "_crop_wheat" | "_plants_norse" => {
+                            Surface::Cutout
+                        }
                         "_yard_" => Surface::Blend,
                         _ => Surface::Solid,
                     },

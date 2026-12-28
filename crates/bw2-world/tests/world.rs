@@ -1,5 +1,5 @@
 use bw2_script::vm::{Host, Stack, Value};
-use bw2_world::{progress, ClipInfo, World};
+use bw2_world::{progress, ClipInfo, Sound, World};
 
 fn call(w: &mut World, id: u32, arguments: &[f32]) -> Stack {
     let mut s = Stack::default();
@@ -261,4 +261,29 @@ fn altitude_is_measured_from_the_ground_and_angle_turns() {
     let t = &w.things()[&pot.bits];
     assert!((t.position[1] - 9.9).abs() < 1e-4);
     assert!((t.facing[0] - 1.0).abs() < 1e-4 && t.facing[1].abs() < 1e-4);
+}
+
+#[test]
+fn spoken_lines_wait_for_each_other_and_last_as_long_as_the_voice() {
+    let mut w = world();
+    w.sounds.lines = vec![1.0, 2.0];
+    let mut s = Stack::default();
+    for line in 0..2 {
+        for v in [0, line, 0, 0, 0] {
+            s.push(Value::int(v));
+        }
+        w.call(140, &mut s);
+        assert!(s.is_empty());
+    }
+    let read = |w: &mut World| {
+        let mut s = Stack::default();
+        w.call(142, &mut s);
+        s.pop() == Value::bool(true)
+    };
+    assert_eq!(w.sounds.queue, [Sound::Speech { line: 0 }]);
+    w.advance(1.1);
+    assert_eq!(w.sounds.queue.last(), Some(&Sound::Speech { line: 1 }));
+    assert!(!read(&mut w));
+    w.advance(2.1);
+    assert!(read(&mut w));
 }

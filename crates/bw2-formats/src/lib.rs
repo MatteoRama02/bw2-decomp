@@ -7,7 +7,9 @@ pub mod map;
 pub mod model;
 pub mod names;
 pub mod rle;
+pub mod sound;
 pub mod terrain;
+pub mod text;
 pub mod walls;
 
 use std::{fmt, io};

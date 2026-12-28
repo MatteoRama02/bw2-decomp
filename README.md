@@ -11,14 +11,16 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 49 realizzate su 1.106 (telecamera, dissolvenze, timer, dialoghi senza audio) |
-| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; mancano effetti, audio, eserciti e creatura |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 56 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica e suoni) |
+| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci e suoni. Mancano effetti visivi, eserciti e creatura |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
 | Modelli `.bwm`, statici e con scheletro | 819 su 822 leggibili |
 | Animazioni `.al` | 37 librerie, 1.204 animazioni, tutte leggibili |
 | Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, città, mura, campi e rocce; mancano pochi oggetti |
-| Audio | Da fare |
+| Banche di suoni `.lug` | 29 banche, 11.146 campioni, tutti leggibili |
+| Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
+| Sottotitoli nella finestra, suoni d'ambiente, musica dinamica | Da fare |
 | Fisica, regole di gioco, IA della creatura | Da fare |
 
 Verificato sui 10 file `.chl` del disco europeo: 380.191 istruzioni e 1.196 script, riscritti identici all'originale byte per byte. Letti senza errori anche i 10 terreni e l'indice dei 3.928 file dell'archivio.
@@ -116,6 +118,19 @@ I modelli di tipo 3 hanno anche uno scheletro. I vertici sono divisi in nove flu
 Un `.al` contiene uno scheletro (nome e genitore di ogni osso) e le sue animazioni. Il primo fotogramma ha rotazioni e spostamenti completi; i successivi solo quelli che cambiano, a 16 bit: tre componenti del quaternione, e spostamenti rispetto al primo fotogramma. Ogni trasformazione è relativa all'osso genitore, ma espressa nello spazio del modello: a riposo è l'identità e si applica direttamente ai vertici.
 
 La corrispondenza fra i numeri dei personaggi negli script e i modelli è in `cast.rs`, ricostruita dai nomi. Gli indigeni usano per ora i modelli greci e Black Annis quello di un'altra donna. Gli oggetti ricevono il modello dallo script stesso (`OVERRIDE_MESH_WITH_STRING`) o da un numero, che `cast.rs` abbina solo quando l'uso negli script lo rende chiaro. Velocità della camminata e appoggio al terreno sono approssimazioni.
+
+## Audio e testi
+
+Le musiche sono file Ogg Vorbis e gli script le chiamano per nome. Un `.lug` contiene campioni WAV interi, a 16 bit oppure MPEG livello 2 per le voci, seguiti da una tabella (652 byte per campione) e dai nomi con cui il gioco li chiama; un nome può avere più varianti.
+
+`bw2text.bin` ha 14.890 record da 21 byte: chiave, nome, testo, testo alternativo e chi parla. Gli script indicano una battuta con la sua posizione nella tabella, uguale in tutte le lingue. Il nome della battuta è anche quello della voce registrata.
+
+Il visualizzatore cerca musiche, banche e testi in tutta la cartella del gioco, e scrive le battute nel terminale. Volumi e attenuazione con la distanza sono approssimazioni.
+
+```sh
+# Registra su file quello che si sente in una scena
+./target/release/bw2-viewer percorso/Land8.ter --play percorso/Land8.chl OB_GratefulBaron 40 scena.wav
+```
 
 ## Perché non è una decompilazione completa
 

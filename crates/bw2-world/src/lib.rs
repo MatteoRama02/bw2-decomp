@@ -5,6 +5,7 @@
 //! [`World::missing`], così si vede sempre cosa manca.
 
 mod camera;
+mod sound;
 mod thing;
 
 use bw2_script::{
@@ -14,12 +15,12 @@ use bw2_script::{
 };
 pub use camera::{progress, Vec3, View, DEFAULT_LENS};
 use camera::{Glide, Path};
+pub use sound::Sound;
+use sound::Sounds;
 use std::collections::{BTreeMap, HashMap};
 use thing::{Act, Walk};
 pub use thing::{ClipInfo, Thing};
 
-/// Durata di una battuta finché non c'è l'audio: una media, non un dato del gioco.
-const LINE_SECONDS: f32 = 4.5;
 /// Tipo dei valori che indicano un oggetto.
 const OBJECT: u32 = 4;
 
@@ -35,7 +36,7 @@ pub struct World {
     /// Uno script tiene la telecamera.
     pub camera_taken: bool,
     dialogue_taken: bool,
-    speaking: f32,
+    pub sounds: Sounds,
     clock: f32,
     things: BTreeMap<u32, Thing>,
     /// Istante di scadenza e istante di avvio.
@@ -67,7 +68,7 @@ impl World {
             widescreen: false,
             camera_taken: false,
             dialogue_taken: false,
-            speaking: 0.0,
+            sounds: Sounds::default(),
             clock: 0.0,
             things: BTreeMap::new(),
             timers: BTreeMap::new(),
@@ -112,7 +113,7 @@ impl World {
 
     pub fn advance(&mut self, dt: f32) {
         self.clock += dt;
-        self.speaking = (self.speaking - dt).max(0.0);
+        self.sounds.advance(dt);
         for t in self.things.values_mut() {
             t.advance(dt, self.clock, &self.clips, self.ground.as_deref());
         }
@@ -293,12 +294,44 @@ impl Host for World {
             }
             "END_DIALOGUE" => self.dialogue_taken = false,
             "RUN_TEXT" => {
-                (0..n.pops).for_each(|_| {
-                    s.pop();
-                });
-                self.speaking = LINE_SECONDS;
+                let (_flag, _who, _mode) = (s.pop(), s.pop(), s.pop());
+                let line = s.pop().bits as usize;
+                s.pop();
+                self.sounds.say(line);
             }
-            "TEXT_READ" => s.push(Value::bool(self.speaking <= 0.0)),
+            "TEXT_READ" => s.push(Value::bool(!self.sounds.speaking())),
+            "GAME_CLEAR_DIALOGUE" => self.sounds.hush(),
+            "START_MUSIC" => {
+                let (_c, _b, _a, loops) = (s.pop(), s.pop(), s.pop(), number(s));
+                let name = self.text(s.pop().bits);
+                let looped = loops < 0.0;
+                self.sounds.queue.push(Sound::Music { name, looped });
+            }
+            "STOP_MUSIC" => {
+                let fade = number(s).max(0.0);
+                self.sounds.queue.push(Sound::StopMusic { fade });
+            }
+            "PLAY_STRING_SOUND_EFFECT" | "GAME_PLAY_SAY_SOUND_EFFECT" => {
+                let (_pitch, loops, _volume) = (number(s), number(s), number(s));
+                let distance = if n.name == "GAME_PLAY_SAY_SOUND_EFFECT" {
+                    let (at, eye) = (s.pop_vector(), self.eye.value());
+                    let square: f32 = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum();
+                    square.sqrt()
+                } else {
+                    0.0
+                };
+                let name = self.text(s.pop().bits);
+                // -1 ripete senza fine, -2 lascia decidere al suono.
+                self.sounds.effect(name, distance, loops == -1.0);
+            }
+            "STOP_SOUND_EFFECT" => {
+                let name = self.text(s.pop().bits);
+                self.sounds.stop(name);
+            }
+            "SAY_SOUND_EFFECT_PLAYING" => {
+                let name = self.text(s.pop().bits);
+                s.push(Value::bool(self.sounds.playing(&name)));
+            }
             "CREATE" => {
                 let position = s.pop_vector();
                 let (sub_kind, kind) = (s.pop().bits, s.pop().bits);

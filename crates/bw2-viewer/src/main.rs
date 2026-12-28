@@ -1,4 +1,5 @@
 mod actors;
+mod audio;
 mod camera;
 mod cast;
 mod ground;
@@ -10,11 +11,12 @@ mod scene;
 mod texture;
 mod window;
 
+use audio::{Audio, Library};
 use bw2_formats::terrain::Terrain;
 use camera::Camera;
 use render::{Extras, Renderer};
 use scene::Scene;
-use std::{error::Error, fs, process::ExitCode, time::Instant};
+use std::{error::Error, fs, path::Path, process::ExitCode, time::Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -111,22 +113,63 @@ fn screenshot(scene: Scene, frame: (Camera, Extras), output: &str) -> Result<()>
     Ok(())
 }
 
+fn library(terrain: &str) -> Library {
+    // I terreni sono in Data/landscape/BW2, dentro la cartella del gioco.
+    let game = Path::new(terrain).ancestors().nth(4);
+    let library = Library::load(
+        game.filter(|g| !g.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    );
+    println!("{}", library.summary());
+    library
+}
+
+/// Scrive su file quello che si sentirebbe nella scena.
+fn record(mut show: play::Show, library: Library, steps: u32, output: &str) -> Result<()> {
+    const RATE: u32 = 44_100;
+    let mut audio = Audio::offline(library);
+    let mut all = Vec::new();
+    let mut step = [0.0; RATE as usize / 60 * 2];
+    for _ in 0..steps {
+        show.advance(1.0 / 60.0)?;
+        show.sounds().into_iter().for_each(|s| audio.play(s));
+        audio.mix(&mut step, RATE);
+        all.extend(step);
+    }
+    show.report();
+    audio::write_wav(output, RATE, &all)
+}
+
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [file] => window::run(Scene::load(file)?, None),
         [file, "--play", script_file, script] => {
             let scene = Scene::load(file)?.with_actors(file)?;
-            let show = play::Show::new(script_file, script, &scene)?;
-            window::run(scene, Some(show))
+            let library = library(file);
+            let show = play::Show::new(script_file, script, &scene, &library)?;
+            // Senza casse la scena si guarda lo stesso.
+            let audio = Audio::live(library);
+            let audio = audio.map_err(|e| eprintln!("audio: {e}")).ok();
+            window::run(scene, Some((show, audio)))
         }
         [file, "--play", script_file, script, seconds, output] => {
             let scene = Scene::load(file)?.with_actors(file)?;
-            let mut show = play::Show::new(script_file, script, &scene)?;
+            let library = library(file);
+            let mut show = play::Show::new(script_file, script, &scene, &library)?;
             let steps = (seconds.parse::<f32>()? * 60.0) as u32;
+            if output.ends_with(".wav") {
+                return record(show, library, steps, output);
+            }
             (0..steps).try_for_each(|_| show.advance(1.0 / 60.0))?;
             show.report();
             screenshot(scene, show.frame(), output)
+        }
+        [file, "--check-audio"] => {
+            let (good, bad) = library(file).check();
+            bad.iter().for_each(|e| eprintln!("{e}"));
+            println!("{good} suoni decodificati, {} errori", bad.len());
+            Ok(())
         }
         [file, mode @ ("--screenshot" | "--screenshot-start"), output] => {
             let scene = Scene::load(file)?;
@@ -144,7 +187,8 @@ fn run() -> Result<()> {
         }
         _ => Err("uso:
   bw2-viewer FILE.ter
-  bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png]
+  bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png|USCITA.wav]
+  bw2-viewer FILE.ter --check-audio
   bw2-viewer FILE.ter --screenshot | --screenshot-start | --screenshot-at X Z  USCITA.png"
             .into()),
     }

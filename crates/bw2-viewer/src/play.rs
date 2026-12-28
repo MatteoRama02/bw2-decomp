@@ -1,8 +1,10 @@
 //! Una scena del gioco pilotata dal suo script.
 
-use crate::{actors::Figure, camera::Camera, cast, render::Extras, scene::Scene, Result};
+use crate::{
+    actors::Figure, audio::Library, camera::Camera, cast, render::Extras, scene::Scene, Result,
+};
 use bw2_script::{native, Program};
-use bw2_world::{Game, Thing, World};
+use bw2_world::{Game, Sound, Thing, World};
 
 /// Velocità con cui sono state disegnate le animazioni di passo e di corsa.
 const WALK_SPEED: f32 = 1.4;
@@ -14,7 +16,7 @@ pub struct Show {
 }
 
 impl Show {
-    pub fn new(path: &str, script: &str, scene: &Scene) -> Result<Self> {
+    pub fn new(path: &str, script: &str, scene: &Scene, library: &Library) -> Result<Self> {
         // Serve per tutta la vita del programma: se ne carica uno solo.
         let program: &'static Program = Box::leak(Box::new(Program::parse(&std::fs::read(path)?)?));
         let [x, y, z, tx, ty, tz] = scene.camera.unwrap_or([0.0, 100.0, 0.0, 1.0, 90.0, 1.0]);
@@ -22,6 +24,10 @@ impl Show {
         if let Some(studio) = &scene.studio {
             world.clips = studio.clip_info();
         }
+        if !library.lines.is_empty() {
+            world.sounds.lines = library.line_seconds();
+        }
+        world.sounds.lengths = library.lengths();
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
         let mut game = Game::new(program, world);
@@ -36,6 +42,11 @@ impl Show {
 
     pub fn advance(&mut self, dt: f32) -> Result<()> {
         Ok(self.game.advance(dt)?)
+    }
+
+    /// Suoni chiesti dall'ultima volta.
+    pub fn sounds(&mut self) -> Vec<Sound> {
+        std::mem::take(&mut self.game.world.sounds.queue)
     }
 
     pub fn finished(&self) -> bool {

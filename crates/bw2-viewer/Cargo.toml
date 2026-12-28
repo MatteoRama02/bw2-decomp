@@ -8,8 +8,10 @@ bw2-formats = { path = "../bw2-formats" }
 bw2-script = { path = "../bw2-script" }
 bw2-world = { path = "../bw2-world" }
 bytemuck = { version = "1", features = ["derive"] }
+cpal = "0.15"
 glam = "0.29"
 png = "0.17"
 pollster = "0.4"
+symphonia = { version = "0.5.5", default-features = false, features = ["mp2", "ogg", "vorbis"] }
 wgpu = "24"
 winit = "0.30"

@@ -1,4 +1,5 @@
 use crate::{
+    audio::Audio,
     camera::Camera,
     play::Show,
     render::{Extras, Renderer},
@@ -27,6 +28,7 @@ struct Gpu {
 struct App {
     scene: Option<Scene>,
     show: Option<Show>,
+    audio: Option<Audio>,
     extras: Extras,
     gpu: Option<Gpu>,
     camera: Camera,
@@ -36,7 +38,8 @@ struct App {
     error: Option<String>,
 }
 
-pub fn run(scene: Scene, show: Option<Show>) -> Result<()> {
+pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
+    let (show, audio) = play.map_or((None, None), |(show, audio)| (Some(show), audio));
     println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, trascina per guardare, Esc per uscire");
     let mut app = App {
         camera: scene
@@ -44,6 +47,7 @@ pub fn run(scene: Scene, show: Option<Show>) -> Result<()> {
             .map_or_else(|| Camera::overview(scene.terrain.size), Camera::from_map),
         scene: Some(scene),
         show,
+        audio,
         extras: Extras::default(),
         gpu: None,
         keys: HashSet::new(),
@@ -103,6 +107,11 @@ impl App {
                 show.look(&self.camera);
             }
             show.advance(dt)?;
+            for sound in show.sounds() {
+                if let Some(audio) = &mut self.audio {
+                    audio.play(sound);
+                }
+            }
             let (camera, extras) = show.frame();
             self.extras = extras;
             let holds = show.holds_camera();

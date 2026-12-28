@@ -2,6 +2,97 @@
 
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
+/// Come gli shader leggono la texture di un oggetto.
+pub struct Textures {
+    pub layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// Al posto di quelle assenti.
+    pub missing: wgpu::BindGroup,
+}
+
+impl Textures {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let missing = group(device, &layout, &sampler, &fallback(device, queue));
+        Self {
+            layout,
+            sampler,
+            missing,
+        }
+    }
+
+    pub fn bind(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        dds: &[u8],
+    ) -> Option<wgpu::BindGroup> {
+        let view = load(device, queue, dds)?;
+        Some(group(device, &self.layout, &self.sampler, &view))
+    }
+
+    pub fn bind_or_missing(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        dds: Option<&[u8]>,
+    ) -> wgpu::BindGroup {
+        dds.and_then(|d| self.bind(device, queue, d))
+            .unwrap_or_else(|| self.missing.clone())
+    }
+}
+
+fn group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
 /// `None` se il formato non è fra quelli gestiti (DXT1, DXT3, DXT5).
 pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, dds: &[u8]) -> Option<wgpu::TextureView> {
     let u = |at: usize| Some(u32::from_le_bytes(dds.get(at..at + 4)?.try_into().ok()?));

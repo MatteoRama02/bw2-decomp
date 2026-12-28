@@ -2,7 +2,7 @@ use crate::{
     mesh::visible,
     render::{DEPTH, SAMPLES},
     scene::{Batch, Detail, Surface},
-    texture,
+    texture::Textures,
 };
 use glam::{Mat4, Vec3};
 use std::{collections::HashMap, ops::Range};
@@ -33,72 +33,23 @@ pub struct Objects {
 
 impl Objects {
     pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         format: wgpu::TextureFormat,
         globals: &wgpu::BindGroupLayout,
         shader: &wgpu::ShaderModule,
         batches: &[Batch],
         files: &HashMap<String, Vec<u8>>,
+        shared: &Textures,
     ) -> Self {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
-            anisotropy_clamp: 8,
-            ..Default::default()
-        });
-        let bind = |view: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            })
-        };
-        let missing = bind(&texture::fallback(device, queue));
         let textures: HashMap<&str, wgpu::BindGroup> = files
             .iter()
-            .filter_map(|(name, dds)| {
-                Some((name.as_str(), bind(&texture::load(device, queue, dds)?)))
-            })
+            .filter_map(|(name, dds)| Some((name.as_str(), shared.bind(device, queue, dds)?)))
             .collect();
         println!("texture: {} caricate su {}", textures.len(), files.len());
 
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[globals, &layout],
+            bind_group_layouts: &[globals, &shared.layout],
             push_constant_ranges: &[],
         });
         let per_vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
@@ -199,7 +150,10 @@ impl Objects {
                         .map(|p| {
                             (
                                 p.indices.clone(),
-                                textures.get(p.texture.as_str()).unwrap_or(&missing).clone(),
+                                textures
+                                    .get(p.texture.as_str())
+                                    .unwrap_or(&shared.missing)
+                                    .clone(),
                                 p.surface,
                                 p.range,
                             )

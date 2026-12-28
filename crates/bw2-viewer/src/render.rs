@@ -1,9 +1,11 @@
 use crate::{
+    actors::{Actors, Figure},
     camera::Camera,
     ground::Ground,
     mesh::{Chunk, Vertex},
     objects::Objects,
     scene::Scene,
+    texture::Textures,
 };
 use glam::Vec3;
 use wgpu::util::DeviceExt;
@@ -11,11 +13,12 @@ use wgpu::util::DeviceExt;
 pub const SAMPLES: u32 = 4;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-/// Effetti delle scene disegnati sopra all'immagine.
-#[derive(Clone, Copy, Default)]
-pub struct Overlay {
+/// Ciò che una scena aggiunge all'isola: personaggi, dissolvenza e bande.
+#[derive(Clone, Default)]
+pub struct Extras {
     pub fade: [f32; 4],
     pub widescreen: bool,
+    pub figures: Vec<Figure>,
 }
 
 /// Altezza di ciascuna banda, come parte di mezzo schermo.
@@ -27,6 +30,8 @@ pub struct Renderer {
     seabed: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
     objects: Objects,
+    textures: Textures,
+    actors: Option<Actors>,
     ground: wgpu::BindGroup,
     layer_count: f32,
     globals: wgpu::Buffer,
@@ -143,17 +148,23 @@ impl Renderer {
                 cache: None,
             })
         };
+        let textures = Textures::new(device, queue);
+        let actors = scene
+            .studio
+            .map(|s| Actors::new(device, format, &layout, &shader, &textures, s));
         let objects = Objects::new(
-            device,
-            queue,
+            (device, queue),
             format,
             &layout,
             &shader,
             &scene.batches,
             &scene.textures,
+            &textures,
         );
         Self {
             objects,
+            textures,
+            actors,
             ground: ground.bind,
             layer_count: scene.splat.layer_count() as f32,
             terrain: pipeline(
@@ -218,7 +229,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         (w, h): (u32, u32),
-        (camera, overlay): (&Camera, Overlay),
+        (camera, extras): (&Camera, &Extras),
     ) -> (usize, usize) {
         if self.targets.as_ref().is_none_or(|t| (t.0, t.1) != (w, h)) {
             let make = |format| {
@@ -249,13 +260,22 @@ impl Renderer {
         data.extend(
             camera
                 .eye
-                .extend(if overlay.widescreen { BAR } else { 0.0 })
+                .extend(if extras.widescreen { BAR } else { 0.0 })
                 .to_array(),
         );
         data.extend([self.water_level, self.size.x, self.size.z, self.layer_count]);
-        data.extend(overlay.fade);
+        data.extend(extras.fade);
         queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&data));
-        let objects = self.objects.prepare(queue, camera.eye, &matrix);
+        let mut objects = self.objects.prepare(queue, camera.eye, &matrix);
+        if let Some(actors) = &mut self.actors {
+            objects += actors.prepare(
+                (device, queue),
+                &self.textures,
+                &extras.figures,
+                camera.eye,
+                &matrix,
+            );
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -292,12 +312,15 @@ impl Renderer {
             pass.draw_indexed(c.indices.clone(), 0, 0..1);
             visible += 1;
         }
+        if let Some(actors) = &self.actors {
+            actors.draw(&mut pass);
+        }
         self.objects.draw(&mut pass);
         pass.set_pipeline(&self.seabed);
         pass.draw(0..4, 1..2);
         pass.set_pipeline(&self.water);
         pass.draw(0..4, 0..1);
-        if overlay.widescreen || overlay.fade[3] > 0.0 {
+        if extras.widescreen || extras.fade[3] > 0.0 {
             pass.set_pipeline(&self.overlay);
             pass.draw(0..4, 0..1);
         }

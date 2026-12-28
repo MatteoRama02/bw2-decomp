@@ -5,6 +5,7 @@
 //! [`World::missing`], così si vede sempre cosa manca.
 
 mod camera;
+mod thing;
 
 use bw2_script::{
     native,
@@ -13,20 +14,14 @@ use bw2_script::{
 };
 pub use camera::{progress, Vec3, View, DEFAULT_LENS};
 use camera::{Glide, Path};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use thing::{Act, Walk};
+pub use thing::{ClipInfo, Thing};
 
 /// Durata di una battuta finché non c'è l'audio: una media, non un dato del gioco.
 const LINE_SECONDS: f32 = 4.5;
 /// Tipo dei valori che indicano un oggetto.
 const OBJECT: u32 = 4;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Thing {
-    pub kind: u32,
-    pub sub_kind: u32,
-    pub position: Vec3,
-    properties: BTreeMap<u32, Value>,
-}
 
 pub struct World {
     eye: Glide<3>,
@@ -45,6 +40,12 @@ pub struct World {
     things: BTreeMap<u32, Thing>,
     /// Istante di scadenza e istante di avvio.
     timers: BTreeMap<u32, (f32, f32)>,
+    /// Animazioni note, per nome in minuscolo.
+    pub clips: HashMap<String, ClipInfo>,
+    /// Quota del terreno, per chi cammina.
+    pub ground: Option<Box<dyn Fn(f32, f32) -> f32>>,
+    /// Testi del programma, indicati per posizione.
+    strings: Vec<u8>,
     next_id: u32,
     random: u32,
     /// Chiamate a funzioni non ancora realizzate.
@@ -67,6 +68,9 @@ impl World {
             clock: 0.0,
             things: BTreeMap::new(),
             timers: BTreeMap::new(),
+            clips: HashMap::new(),
+            ground: None,
+            strings: Vec::new(),
             next_id: 1,
             random: 0x9e37_79b9,
             missing: BTreeMap::new(),
@@ -92,6 +96,11 @@ impl World {
         self.fade.value()
     }
 
+    /// Secondi trascorsi nel gioco.
+    pub fn clock(&self) -> f32 {
+        self.clock
+    }
+
     pub fn things(&self) -> &BTreeMap<u32, Thing> {
         &self.things
     }
@@ -99,6 +108,9 @@ impl World {
     pub fn advance(&mut self, dt: f32) {
         self.clock += dt;
         self.speaking = (self.speaking - dt).max(0.0);
+        for t in self.things.values_mut() {
+            t.advance(dt, self.clock, &self.clips, self.ground.as_deref());
+        }
         self.fade.advance(dt);
         self.lens.advance(dt);
         self.roll.advance(dt);
@@ -116,6 +128,15 @@ impl World {
             bits: self.next_id - 1,
             kind: OBJECT,
         }
+    }
+
+    fn text(&self, at: u32) -> String {
+        let bytes = self.strings.get(at as usize..).unwrap_or_default();
+        bytes
+            .iter()
+            .take_while(|&&b| b != 0)
+            .map(|&b| (b as char).to_ascii_lowercase())
+            .collect()
     }
 
     fn position(&self, id: u32) -> Vec3 {
@@ -248,15 +269,11 @@ impl Host for World {
                 let position = s.pop_vector();
                 let (sub_kind, kind) = (s.pop().bits, s.pop().bits);
                 let id = self.new_id();
-                self.things.insert(
-                    id.bits,
-                    Thing {
-                        kind,
-                        sub_kind,
-                        position,
-                        properties: BTreeMap::new(),
-                    },
-                );
+                let mut thing = Thing::new(kind, sub_kind, position);
+                if let Some(ground) = &self.ground {
+                    thing.settle(ground(position[0], position[2]));
+                }
+                self.things.insert(id.bits, thing);
                 s.push(id);
             }
             "THING_VALID" => {
@@ -276,15 +293,13 @@ impl Host for World {
                 let to = s.pop_vector();
                 if let Some(t) = self.things.get_mut(&s.pop().bits) {
                     t.position = to;
+                    t.walk = None;
                 }
             }
             "GET_PROPERTY" => {
                 let (thing, property) = (s.pop().bits, s.pop().bits);
-                let value = self
-                    .things
-                    .get(&thing)
-                    .and_then(|t| t.properties.get(&property));
-                s.push(value.copied().unwrap_or(Value::ZERO));
+                let value = self.things.get(&thing).map(|t| t.property(property));
+                s.push(value.unwrap_or(Value::ZERO));
             }
             "SET_PROPERTY" => {
                 let (value, thing, property) = (s.pop(), s.pop().bits, s.pop().bits);
@@ -296,6 +311,35 @@ impl Host for World {
                 let (a, b) = (s.pop_vector(), s.pop_vector());
                 let square: f32 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
                 s.push(Value::float(square.sqrt()));
+            }
+            "THING_PLAY_ANIM_STRING" => {
+                let (_blend, _flag, loops) = (number(s), s.pop(), number(s));
+                let (thing, name) = (s.pop().bits, s.pop().bits);
+                let (clip, start) = (self.text(name), self.clock);
+                if let Some(t) = self.things.get_mut(&thing) {
+                    t.act = Some(Act { clip, start, loops });
+                }
+            }
+            "SET_FOCUS" => {
+                let to = s.pop_vector();
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.face(to);
+                }
+            }
+            "MOVE_GAME_THING" => {
+                // Il significato degli ultimi tre valori resta da capire.
+                let (_flag, _mode, _radius) = (s.pop(), s.pop(), number(s));
+                let to = s.pop_vector();
+                let since = self.clock;
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.act = None;
+                    t.walk = Some(Walk { to, since });
+                }
+            }
+            "PLAYED" => {
+                let id = s.pop().bits;
+                let busy = self.things.get(&id).is_some_and(Thing::busy);
+                s.push(Value::bool(!busy));
             }
             "RANDOM" => {
                 let (high, low) = (number(s), number(s));
@@ -341,7 +385,8 @@ pub struct Game<'p> {
 }
 
 impl<'p> Game<'p> {
-    pub fn new(program: &'p Program, world: World) -> Self {
+    pub fn new(program: &'p Program, mut world: World) -> Self {
+        world.strings.clone_from(&program.data);
         Self {
             vm: Vm::new(program),
             world,

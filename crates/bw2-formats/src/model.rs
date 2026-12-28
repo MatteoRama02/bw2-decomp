@@ -1,4 +1,4 @@
-//! Modelli statici `.bwm` (versioni 5 e 6, tipo 2). Quelli animati (tipo 3) non sono ancora supportati.
+//! Modelli `.bwm` (versioni 5 e 6): statici (tipo 2) e con scheletro (tipo 3).
 
 use crate::{container, fixed_name, u32_at, Error};
 use std::ops::Range;
@@ -34,12 +34,23 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 
+/// A quali ossa segue un vertice, e quanto.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Weights {
+    pub bones: [u8; 4],
+    pub weights: [f32; 4],
+}
+
 #[derive(Debug, Clone)]
 pub struct Model {
     pub materials: Vec<Material>,
     pub meshes: Vec<Mesh>,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u16>,
+    pub bone_count: usize,
+    /// Uno per vertice nei modelli con scheletro, altrimenti vuoto.
+    pub skin: Vec<Weights>,
 }
 
 fn slice(b: &[u8], at: usize, size: usize) -> Result<&[u8], Error> {
@@ -62,16 +73,19 @@ impl Model {
         if u(0)? != MAGIC || !(5..=6).contains(&version) {
             return Err(Error::Invalid("versione del modello".into()));
         }
-        if u(132)? != 2 {
-            return Err(Error::Invalid(format!(
-                "tipo di modello {} non supportato",
-                u(132)?
-            )));
-        }
+        let skinned = match u(132)? {
+            2 => false,
+            3 => true,
+            other => {
+                return Err(Error::Invalid(format!(
+                    "tipo di modello {other} non supportato"
+                )))
+            }
+        };
         let header_end = n(8)?.checked_add(12).ok_or(Error::Truncated("modello"))?;
-        let (material_count, mesh_count) = (n(80)?, n(84)?);
+        let (material_count, mesh_count, bone_count) = (n(80)?, n(84)?, n(88)?);
         let (vertex_count, stream_count, index_count) = (n(124)?, n(128)?, n(136)?);
-        if stream_count != 1 {
+        if stream_count != if skinned { 9 } else { 1 } {
             return Err(Error::Invalid(format!("{stream_count} flussi di vertici")));
         }
         let mut materials = Vec::new();
@@ -113,9 +127,9 @@ impl Model {
         // Dichiarazione: numero di elementi, poi coppie (uso, tipo). Nella versione 5 non c'è
         // e il formato è sempre posizione, normale, coordinate della texture.
         let mut kinds = vec![(0, 2), (1, 2), (2, 1)];
-        if version == 6 {
+        if version == 6 || skinned {
             let decl = header_end
-                .checked_sub(136)
+                .checked_sub(136 * stream_count)
                 .ok_or(Error::Truncated("modello"))?;
             kinds.clear();
             for i in 0..n(decl)?.min(16) {
@@ -141,12 +155,29 @@ impl Model {
                 }
             })
             .collect();
-        let index_bytes = slice(
-            d,
-            header_end + vertex_bytes.len(),
-            index_count.saturating_mul(2),
-        )?;
-        let indices: Vec<u16> = index_bytes
+        let mut at = header_end + vertex_bytes.len();
+        let mut skin = Vec::new();
+        if skinned {
+            // Quattro flussi di indici, uno per byte, poi quattro di pesi.
+            let bones = slice(d, at, vertex_count * 4)?;
+            let weights = slice(d, at + bones.len(), vertex_count * 16)?;
+            at += bones.len() + weights.len();
+            for v in 0..vertex_count {
+                let w = Weights {
+                    bones: std::array::from_fn(|i| bones[i * vertex_count + v]),
+                    weights: std::array::from_fn(|i| {
+                        let b = &weights[(i * vertex_count + v) * 4..];
+                        f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                    }),
+                };
+                if (0..4).any(|i| w.weights[i] != 0.0 && usize::from(w.bones[i]) >= bone_count) {
+                    return Err(Error::Invalid("osso inesistente".into()));
+                }
+                skin.push(w);
+            }
+        }
+        let index_bytes = slice(d, at, index_count.saturating_mul(2))?;
+        let mut indices: Vec<u16> = index_bytes
             .as_chunks::<2>()
             .0
             .iter()
@@ -155,11 +186,60 @@ impl Model {
         if indices.iter().any(|&i| usize::from(i) >= vertices.len()) {
             return Err(Error::Invalid("indice oltre i vertici".into()));
         }
+        if skinned {
+            indices = unroll_strips(&mut meshes, &indices);
+        }
         Ok(Self {
             materials,
             meshes,
             vertices,
             indices,
+            bone_count,
+            skin,
         })
+    }
+}
+
+/// I modelli con scheletro usano strisce, dove ogni indice aggiunge un triangolo: le trasforma in un elenco.
+fn unroll_strips(meshes: &mut [Mesh], strips: &[u16]) -> Vec<u16> {
+    let mut out = Vec::new();
+    for part in meshes.iter_mut().flat_map(|m| &mut m.parts) {
+        let start = out.len() as u32;
+        let strip = &strips[part.indices.start as usize..part.indices.end as usize];
+        for (i, t) in strip.windows(3).enumerate() {
+            let [a, b, c] = [t[0], t[1], t[2]];
+            if a != b && b != c && a != c {
+                out.extend(if i % 2 == 0 { [a, b, c] } else { [b, a, c] });
+            }
+        }
+        part.indices = start..out.len() as u32;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_keep_orientation_and_drop_flat_triangles() {
+        let part = |indices| Part {
+            material: 0,
+            indices,
+        };
+        let mut meshes = [Mesh {
+            name: String::new(),
+            group: 0,
+            parts: vec![part(0..4), part(4..9)],
+        }];
+        let list = unroll_strips(&mut meshes, &[0, 1, 2, 3, 4, 5, 6, 6, 7]);
+        assert_eq!(list, [0, 1, 2, 2, 1, 3, 4, 5, 6]);
+        assert_eq!(
+            (
+                meshes[0].parts[0].indices.clone(),
+                meshes[0].parts[1].indices.clone()
+            ),
+            (0..6, 6..9)
+        );
     }
 }

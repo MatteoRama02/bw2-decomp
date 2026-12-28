@@ -11,13 +11,14 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 40 realizzate su 1.106 (telecamera, dissolvenze, timer, dialoghi senza audio) |
-| Scene del gioco nel visualizzatore | La telecamera segue lo script; personaggi, effetti e audio mancano |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 44 realizzate su 1.106 (telecamera, dissolvenze, timer, dialoghi senza audio) |
+| Scene del gioco nel visualizzatore | Telecamera, persone e animali animati; effetti, audio e altri oggetti creati dagli script mancano |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
-| Modelli statici `.bwm` | 676 su 679 leggibili |
+| Modelli `.bwm`, statici e con scheletro | 819 su 822 leggibili |
+| Animazioni `.al` | 37 librerie, 1.204 animazioni, tutte leggibili |
 | Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, città, mura, campi e rocce; mancano pochi oggetti |
-| Modelli animati, audio | Da fare |
+| Audio | Da fare |
 | Fisica, regole di gioco, IA della creatura | Da fare |
 
 Verificato sui 10 file `.chl` del disco europeo: 380.191 istruzioni e 1.196 script, riscritti identici all'originale byte per byte. Letti senza errori anche i 10 terreni e l'indice dei 3.928 file dell'archivio.
@@ -46,6 +47,9 @@ cargo build --release
 
 # Riassume uno o più modelli estratti
 ./target/release/bw2-tools model uscita/data/art/models/m_tree_palm.bwm
+
+# Elenca le animazioni, che si trovano in Data/Art/binary_anim_libs
+./target/release/bw2-tools animations percorso/bear.al
 
 # Esplora un'isola in 3D
 ./target/release/bw2-viewer percorso/Land1.ter
@@ -101,6 +105,14 @@ La tabella fra nomi come `GREEK_ABODE_A` e i modelli non è in un file leggibile
 I `.wal` contengono un blocco `Wall{gruppo}_{da}_{a}` per ogni tratto di mura: numero di punti e coordinate. Le porte sono due `CREATE_WALL_BUILDING` che si indicano a vicenda nell'ultimo argomento; quello prima è la rotazione. In `CREATE_FIELD` il quinto argomento è il lato del campo.
 
 I `.bwm` contengono un solo blocco `MODEL`: intestazione, materiali (448 byte), mesh (220), gruppi di triangoli (32), dichiarazione dei vertici (136), poi vertici e indici a 16 bit. Negli alberi la prima mesh è quella dettagliata, la seconda quella leggera, l'ultima l'ombra. La versione 5 è uguale alla 6, ma senza la dichiarazione dei vertici.
+
+I modelli di tipo 3 hanno anche uno scheletro. I vertici sono divisi in nove flussi (posizione, normale e UV; quattro indici d'osso; quattro pesi) e i triangoli sono in strisce.
+
+## Animazioni
+
+Un `.al` contiene uno scheletro (nome e genitore di ogni osso) e le sue animazioni. Il primo fotogramma ha rotazioni e spostamenti completi; i successivi solo quelli che cambiano, a 16 bit: tre componenti del quaternione, e spostamenti rispetto al primo fotogramma. Ogni trasformazione è relativa all'osso genitore, ma espressa nello spazio del modello: a riposo è l'identità e si applica direttamente ai vertici.
+
+La corrispondenza fra i numeri dei personaggi negli script e i modelli è in `cast.rs`, ricostruita dai nomi. Gli indigeni usano per ora i modelli greci e Black Annis quello di un'altra donna. Velocità della camminata e appoggio al terreno sono approssimazioni.
 
 ## Perché non è una decompilazione completa
 

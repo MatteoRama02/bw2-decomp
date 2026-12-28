@@ -1,4 +1,4 @@
-use crate::{ground::Splat, mesh::Mesh, Result};
+use crate::{actors::Studio, ground::Splat, mesh::Mesh, Result};
 use bw2_formats::{
     archive::{Archive, Entry},
     map::Map,
@@ -13,6 +13,7 @@ use std::{
     fs::File,
     ops::Range,
     path::Path,
+    rc::Rc,
     time::Instant,
 };
 
@@ -47,6 +48,9 @@ pub struct Batch {
     pub instances: Vec<[f32; 6]>,
 }
 
+/// File dell'archivio per nome, senza cartella.
+pub type Files = HashMap<String, Entry>;
+
 pub struct Scene {
     pub terrain: Mesh,
     pub splat: Splat,
@@ -54,13 +58,16 @@ pub struct Scene {
     /// File DDS per nome.
     pub textures: HashMap<String, Vec<u8>>,
     pub camera: Option<[f32; 6]>,
+    /// Presente solo quando c'è una scena da guardare.
+    pub studio: Option<Studio>,
+    pub ground: Rc<Terrain>,
 }
 
 fn file_name(path: &str) -> String {
     path.rsplit('\\').next().unwrap_or_default().to_lowercase()
 }
 
-fn by_name(archive: &Archive<File>) -> HashMap<String, Entry> {
+pub fn by_name(archive: &Archive<File>) -> Files {
     archive
         .entries
         .iter()
@@ -116,13 +123,15 @@ impl Scene {
     pub fn load(path: &str) -> Result<Self> {
         let start = Instant::now();
         let path = Path::new(path);
-        let terrain = Terrain::parse(&fs::read(path)?)?;
+        let terrain = Rc::new(Terrain::parse(&fs::read(path)?)?);
         let mut scene = Self {
             terrain: Mesh::new(&terrain),
             splat: Splat::new(&terrain),
             batches: Vec::new(),
             textures: HashMap::new(),
             camera: None,
+            studio: None,
+            ground: terrain.clone(),
         };
         // L'archivio sta due cartelle sopra i terreni, i `.bwe` accanto.
         match path
@@ -161,12 +170,22 @@ impl Scene {
         Ok(scene)
     }
 
+    /// Prepara modelli e animazioni dei personaggi.
+    pub fn with_actors(mut self, path: &str) -> Result<Self> {
+        let data = Path::new(path)
+            .ancestors()
+            .nth(3)
+            .ok_or("cartella dei dati assente")?;
+        self.studio = Some(Studio::load(data)?);
+        Ok(self)
+    }
+
     fn add_objects(
         &mut self,
         map: &Map,
         terrain: &Terrain,
         mut archive: Archive<File>,
-        index: &HashMap<String, Entry>,
+        index: &Files,
     ) -> Result<()> {
         let mut groups: BTreeMap<&str, Vec<[f32; 6]>> = BTreeMap::new();
         for o in &map.objects {

@@ -1,5 +1,6 @@
 //! Archivi, contenitori e terreni di Black & White 2.
 
+pub mod anim;
 pub mod archive;
 pub mod container;
 pub mod map;

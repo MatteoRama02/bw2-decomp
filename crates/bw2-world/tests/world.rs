@@ -1,5 +1,5 @@
 use bw2_script::vm::{Host, Stack, Value};
-use bw2_world::{progress, World};
+use bw2_world::{progress, ClipInfo, World};
 
 fn call(w: &mut World, id: u32, arguments: &[f32]) -> Stack {
     let mut s = Stack::default();
@@ -129,4 +129,76 @@ fn unknown_functions_keep_the_stack_balanced() {
     call(&mut w, FOCUS, &[1.0, 2.0, 3.0]);
     let s = call(&mut w, 622, &[0.0; 13]);
     assert_eq!((s.len(), w.missing.get(&622)), (1, Some(&1)));
+}
+
+#[test]
+fn villager_walks_then_plays_an_animation() {
+    let mut w = world();
+    let mut s = Stack::default();
+    for v in [
+        Value::int(4),
+        Value::int(24),
+        Value::float(0.0),
+        Value::float(2.0),
+        Value::float(0.0),
+    ] {
+        s.push(v);
+    }
+    w.call(151, &mut s);
+    let man = s.pop();
+    let played = |w: &mut World| {
+        let mut s = Stack::default();
+        s.push(man);
+        w.call(187, &mut s);
+        s.pop() == Value::bool(true)
+    };
+    s.push(man);
+    for v in [2.8, 2.0, 0.0, 0.0, 0.0, 0.0] {
+        s.push(Value::float(v));
+    }
+    w.call(157, &mut s);
+    assert!(s.is_empty());
+    w.advance(1.0);
+    let t = &w.things()[&man.bits];
+    assert!((t.position[0] - 1.4).abs() < 1e-4 && t.facing == [1.0, 0.0]);
+    assert!(!played(&mut w));
+    w.advance(1.5);
+    assert_eq!(w.things()[&man.bits].position, [2.8, 2.0, 0.0]);
+    assert!(played(&mut w));
+
+    // Il nome vuoto è l'unico testo senza un programma: basta a provare la durata.
+    w.clips.insert(String::new(), ClipInfo { seconds: 2.0 });
+    for (loops, after_three_seconds) in [(1.0, true), (2.0, false), (-1.0, true)] {
+        s.push(Value::int(0));
+        s.push(man);
+        for v in [loops, 1.0, 0.2] {
+            s.push(Value::float(v));
+        }
+        w.call(645, &mut s);
+        w.advance(3.0);
+        assert_eq!(played(&mut w), after_three_seconds);
+    }
+    assert!(w.things()[&man.bits].animation().is_some());
+}
+
+#[test]
+fn people_stand_on_the_ground_unless_they_are_high_above_it() {
+    let mut w = world();
+    w.ground = Some(Box::new(|_, _| 10.0));
+    // Persona sepolta, appena sospesa, in alto; un segnaposto resta dove dice lo script.
+    for (kind, y, expected) in [
+        (4, 2.0, 10.0),
+        (4, 11.0, 10.0),
+        (4, 30.0, 30.0),
+        (1, 2.0, 2.0),
+    ] {
+        let mut s = Stack::default();
+        s.push(Value::int(kind));
+        s.push(Value::int(0));
+        for v in [0.0, y, 0.0] {
+            s.push(Value::float(v));
+        }
+        w.call(151, &mut s);
+        assert_eq!(w.things()[&s.pop().bits].position[1], expected);
+    }
 }

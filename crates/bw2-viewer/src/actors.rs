@@ -1,0 +1,375 @@
+//! Personaggi animati: le ossa si calcolano qui, i vertici li sposta la GPU.
+
+use crate::{
+    mesh::visible,
+    render::{DEPTH, SAMPLES},
+    scene::{by_name, Files},
+    texture::Textures,
+    Result,
+};
+use bw2_formats::{
+    anim::{Library, IDENTITY},
+    archive::Archive,
+    model::Model,
+};
+use bw2_world::ClipInfo;
+use glam::{Mat4, Vec3};
+use std::{collections::HashMap, fs, fs::File, ops::Range, path::Path};
+use wgpu::util::DeviceExt;
+
+/// Distanze oltre le quali si passa al livello di dettaglio successivo.
+const DETAIL: [f32; 2] = [25.0, 70.0];
+
+/// Un personaggio in un fotogramma.
+#[derive(Debug, Clone)]
+pub struct Figure {
+    pub model: &'static str,
+    pub clip: String,
+    pub time: f32,
+    pub position: [f32; 3],
+    pub facing: [f32; 2],
+    pub scale: f32,
+}
+
+/// Animazioni e modelli disponibili, prima di arrivare alla GPU.
+pub struct Studio {
+    archive: Archive<File>,
+    index: Files,
+    libraries: Vec<Library>,
+    clips: HashMap<String, (usize, usize)>,
+}
+
+impl Studio {
+    pub fn load(data: &Path) -> Result<Self> {
+        let archive = Archive::open(File::open(data.join("Everything.stuff"))?)?;
+        let index = by_name(&archive);
+        let mut paths: Vec<_> = fs::read_dir(data.join("Art/binary_anim_libs"))?
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("al")))
+            .collect();
+        paths.sort();
+        let (mut libraries, mut clips) = (Vec::new(), HashMap::new());
+        for path in paths {
+            let library = Library::parse(&fs::read(&path)?)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            for (i, c) in library.clips.iter().enumerate() {
+                clips.entry(c.name.clone()).or_insert((libraries.len(), i));
+            }
+            libraries.push(library);
+        }
+        Ok(Self {
+            archive,
+            index,
+            libraries,
+            clips,
+        })
+    }
+
+    pub fn clip_info(&self) -> HashMap<String, ClipInfo> {
+        self.clips
+            .iter()
+            .map(|(name, &(l, c))| {
+                let seconds = self.libraries[l].clips[c].seconds();
+                (name.clone(), ClipInfo { seconds })
+            })
+            .collect()
+    }
+}
+
+struct Skin {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    /// Livelli di dettaglio, dal più fine; ogni parte ha la sua texture.
+    levels: Vec<Vec<(Range<u32>, wgpu::BindGroup, bool)>>,
+    bones: usize,
+    radius: f32,
+}
+
+struct Bones {
+    buffer: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    capacity: u64,
+}
+
+pub struct Actors {
+    studio: Studio,
+    skins: HashMap<&'static str, Option<Skin>>,
+    solid: wgpu::RenderPipeline,
+    cutout: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    bones: Bones,
+    instances: wgpu::Buffer,
+    /// Modello e livello di dettaglio delle figure visibili, nell'ordine delle istanze.
+    shown: Vec<(&'static str, usize)>,
+}
+
+fn storage(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, capacity: u64) -> Bones {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: capacity,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    });
+    Bones {
+        buffer,
+        bind,
+        capacity,
+    }
+}
+
+fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: count as u64 * 28,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+impl Actors {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals: &wgpu::BindGroupLayout,
+        shader: &wgpu::ShaderModule,
+        textures: &Textures,
+        studio: Studio,
+    ) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[globals, &textures.layout, &layout],
+            push_constant_ranges: &[],
+        });
+        let per_vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 5 => Uint8x4, 6 => Float32x4];
+        let per_instance = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x2, 7 => Uint32];
+        let buffers = [
+            wgpu::VertexBufferLayout {
+                array_stride: 52,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &per_vertex,
+            },
+            wgpu::VertexBufferLayout {
+                array_stride: 28,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &per_instance,
+            },
+        ];
+        let pipeline = |fragment| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fragment),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("actor_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &buffers,
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Greater,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.into())],
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        Self {
+            studio,
+            skins: HashMap::new(),
+            solid: pipeline("object_fs"),
+            cutout: pipeline("cutout_fs"),
+            bones: storage(device, &layout, 1 << 16),
+            layout,
+            instances: instance_buffer(device, 64),
+            shown: Vec::new(),
+        }
+    }
+
+    fn load(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        textures: &Textures,
+        name: &str,
+    ) -> Result<Skin> {
+        let entry = self
+            .studio
+            .index
+            .get(&format!("{name}.bwm"))
+            .ok_or("modello assente")?;
+        let model = Model::parse(&self.studio.archive.read(entry)?)?;
+        if model.skin.is_empty() {
+            return Err("modello senza scheletro".into());
+        }
+        let mut data = Vec::with_capacity(model.vertices.len() * 52);
+        for (v, w) in model.vertices.iter().zip(&model.skin) {
+            for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
+                data.extend(f.to_le_bytes());
+            }
+            data.extend(w.bones);
+            w.weights.iter().for_each(|f| data.extend(f.to_le_bytes()));
+        }
+        let mut levels = Vec::new();
+        for mesh in &model.meshes {
+            let mut parts = Vec::new();
+            for p in mesh.parts.iter().filter(|p| !p.indices.is_empty()) {
+                let material = &model.materials[p.material];
+                let file = material.diffuse.to_lowercase();
+                // Le versioni "_box" sono scatole per le grandi distanze.
+                if file.is_empty() || file.contains("_box") {
+                    continue;
+                }
+                let dds = match self.studio.index.get(&file) {
+                    Some(e) => Some(self.studio.archive.read(e)?),
+                    None => None,
+                };
+                let texture = textures.bind_or_missing(device, queue, dds.as_deref());
+                let cutout = material.kind.to_lowercase().contains("alpha");
+                parts.push((p.indices.clone(), texture, cutout));
+            }
+            if !parts.is_empty() {
+                levels.push(parts);
+            }
+        }
+        if levels.is_empty() {
+            return Err("niente da disegnare".into());
+        }
+        let mut indices = model.indices;
+        indices.resize(indices.len().next_multiple_of(2), 0);
+        let buffer = |contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            })
+        };
+        Ok(Skin {
+            vertices: buffer(&data, wgpu::BufferUsages::VERTEX),
+            indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
+            levels,
+            bones: model.bone_count,
+            // Braccia e salti escono dalla posa di riposo: il margine è abbondante.
+            radius: 1.5
+                * model
+                    .vertices
+                    .iter()
+                    .map(|v| Vec3::from(v.position).length())
+                    .fold(0.0, f32::max),
+        })
+    }
+
+    /// Calcola le pose e le manda alla GPU; restituisce quante figure sono visibili.
+    pub fn prepare(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        textures: &Textures,
+        figures: &[Figure],
+        eye: Vec3,
+        matrix: &Mat4,
+    ) -> usize {
+        self.shown.clear();
+        let (mut bones, mut instances) = (Vec::<[f32; 4]>::new(), Vec::<u8>::new());
+        for f in figures {
+            if !self.skins.contains_key(f.model) {
+                let skin = self.load(device, queue, textures, f.model);
+                if let Err(e) = &skin {
+                    eprintln!("{}: {e}", f.model);
+                }
+                self.skins.insert(f.model, skin.ok());
+            }
+            let Some(Some(skin)) = self.skins.get(f.model) else {
+                continue;
+            };
+            let (centre, r) = (Vec3::from(f.position), Vec3::splat(skin.radius * f.scale));
+            if !visible(centre - r, centre + r, matrix) {
+                continue;
+            }
+            let base = bones.len() as u32;
+            let clip = self.studio.clips.get(&f.clip);
+            let pose = clip
+                .map(|&(l, c)| (&self.studio.libraries[l], c))
+                .filter(|(l, _)| l.bones.len() == skin.bones)
+                .map_or_else(
+                    || vec![IDENTITY; skin.bones],
+                    |(l, c)| l.pose(&l.clips[c], f.time),
+                );
+            bones.extend(pose.into_iter().flatten());
+            // I modelli guardano verso -z.
+            let turn = [-f.facing[1], f.facing[0]];
+            let [x, y, z] = f.position;
+            for v in [x, y, z, f.scale, turn[0], turn[1]] {
+                instances.extend(v.to_le_bytes());
+            }
+            instances.extend(base.to_le_bytes());
+            let distance = centre.distance(eye);
+            let level = DETAIL.iter().filter(|&&d| distance > d).count();
+            self.shown.push((f.model, level.min(skin.levels.len() - 1)));
+        }
+        if !self.shown.is_empty() {
+            let size = bones.len() as u64 * 16;
+            if size > self.bones.capacity {
+                self.bones = storage(device, &self.layout, size.next_power_of_two());
+            }
+            if instances.len() as u64 > self.instances.size() {
+                self.instances = instance_buffer(device, self.shown.len().next_power_of_two());
+            }
+            queue.write_buffer(&self.bones.buffer, 0, bytemuck::cast_slice(&bones));
+            queue.write_buffer(&self.instances, 0, &instances);
+        }
+        self.shown.len()
+    }
+
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.shown.is_empty() {
+            return;
+        }
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for (i, (model, level)) in self.shown.iter().enumerate() {
+            let Some(Some(skin)) = self.skins.get(model) else {
+                continue;
+            };
+            pass.set_vertex_buffer(0, skin.vertices.slice(..));
+            pass.set_index_buffer(skin.indices.slice(..), wgpu::IndexFormat::Uint16);
+            for (triangles, texture, cutout) in &skin.levels[*level] {
+                pass.set_pipeline(if *cutout { &self.cutout } else { &self.solid });
+                pass.set_bind_group(1, texture, &[]);
+                pass.set_bind_group(2, &self.bones.bind, &[]);
+                pass.draw_indexed(triangles.clone(), 0, i as u32..i as u32 + 1);
+            }
+        }
+    }
+}

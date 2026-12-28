@@ -1,4 +1,4 @@
-use bw2_formats::{archive::Archive, model::Model, terrain::Terrain};
+use bw2_formats::{anim::Library, archive::Archive, model::Model, terrain::Terrain};
 use std::{error::Error, fs, fs::File, io::BufWriter, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -101,5 +101,26 @@ pub fn models(paths: &[&str]) -> Result<()> {
         }
     }
     println!("{} letti, {failed} non letti", paths.len() - failed);
+    Ok(())
+}
+
+pub fn animations(paths: &[&str]) -> Result<()> {
+    for path in paths {
+        let l = Library::parse(&fs::read(path)?).map_err(|e| format!("{path}: {e}"))?;
+        println!(
+            "{path}: {} ossa, {} animazioni",
+            l.bones.len(),
+            l.clips.len()
+        );
+        for c in &l.clips {
+            let kind = if c.cyclic { "ciclo" } else { "singola" };
+            println!(
+                "  {} {:.1} s, {kind}, {:.2} di strada",
+                c.name,
+                c.seconds(),
+                c.distance
+            );
+        }
+    }
     Ok(())
 }

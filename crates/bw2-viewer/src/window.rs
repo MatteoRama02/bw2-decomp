@@ -1,7 +1,7 @@
 use crate::{
     camera::Camera,
     play::Show,
-    render::{Overlay, Renderer},
+    render::{Extras, Renderer},
     scene::Scene,
     Result,
 };
@@ -27,7 +27,7 @@ struct Gpu {
 struct App {
     scene: Option<Scene>,
     show: Option<Show>,
-    overlay: Overlay,
+    extras: Extras,
     gpu: Option<Gpu>,
     camera: Camera,
     keys: HashSet<KeyCode>,
@@ -44,7 +44,7 @@ pub fn run(scene: Scene, show: Option<Show>) -> Result<()> {
             .map_or_else(|| Camera::overview(scene.terrain.size), Camera::from_map),
         scene: Some(scene),
         show,
-        overlay: Overlay::default(),
+        extras: Extras::default(),
         gpu: None,
         keys: HashSet::new(),
         dragging: false,
@@ -103,13 +103,13 @@ impl App {
                 show.look(&self.camera);
             }
             show.advance(dt)?;
-            let (camera, overlay) = show.frame();
-            self.overlay = overlay;
+            let (camera, extras) = show.frame();
+            self.extras = extras;
             let holds = show.holds_camera();
             if show.finished() {
                 show.report();
                 self.show = None;
-                self.overlay = Overlay::default();
+                self.extras = Extras::default();
             }
             if holds {
                 self.camera = camera;
@@ -153,7 +153,7 @@ impl App {
             &mut encoder,
             &view,
             (g.config.width, g.config.height),
-            (&self.camera, self.overlay),
+            (&self.camera, &self.extras),
         );
         g.queue.submit([encoder.finish()]);
         frame.present();

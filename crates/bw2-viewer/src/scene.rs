@@ -75,9 +75,17 @@ pub fn by_name(archive: &Archive<File>) -> Files {
         .collect()
 }
 
+pub fn surface(kind: &str) -> Surface {
+    match kind {
+        "_tree_" | "_plants_" | "_vines_" | "_crop_wheat" | "_plants_norse" => Surface::Cutout,
+        "_yard_" => Surface::Blend,
+        _ => Surface::Solid,
+    }
+}
+
 /// Sceglie le mesh da disegnare: niente collisioni né ombre, e se le prime due hanno la
 /// stessa forma sono i livelli di dettaglio da vicino e da lontano.
-fn select_meshes(model: &Model) -> Vec<(&model::Mesh, Detail)> {
+pub fn select_meshes(model: &Model) -> Vec<(&model::Mesh, Detail)> {
     let is_tree = |m: &model::Mesh| {
         m.parts.iter().any(|p| {
             model.materials[p.material]
@@ -234,13 +242,7 @@ impl Scene {
                     range,
                     indices: part.indices.clone(),
                     texture,
-                    surface: match kind.as_str() {
-                        "_tree_" | "_plants_" | "_vines_" | "_crop_wheat" | "_plants_norse" => {
-                            Surface::Cutout
-                        }
-                        "_yard_" => Surface::Blend,
-                        _ => Surface::Solid,
-                    },
+                    surface: surface(&kind),
                 });
             }
             placed += instances.len();

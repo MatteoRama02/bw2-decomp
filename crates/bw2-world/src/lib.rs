@@ -46,6 +46,9 @@ pub struct World {
     pub ground: Option<Box<dyn Fn(f32, f32) -> f32>>,
     /// Testi del programma, indicati per posizione.
     strings: Vec<u8>,
+    /// Oggetto seguito dalla telecamera e distanza da esso.
+    eye_follow: Option<(u32, Glide<3>)>,
+    focus_follow: Option<(u32, Glide<3>)>,
     next_id: u32,
     random: u32,
     /// Chiamate a funzioni non ancora realizzate.
@@ -71,6 +74,8 @@ impl World {
             clips: HashMap::new(),
             ground: None,
             strings: Vec::new(),
+            eye_follow: None,
+            focus_follow: None,
             next_id: 1,
             random: 0x9e37_79b9,
             missing: BTreeMap::new(),
@@ -119,6 +124,22 @@ impl World {
         } else {
             self.eye.advance(dt);
             self.focus.advance(dt);
+        }
+        self.follow(dt);
+    }
+
+    /// Porta la telecamera sugli oggetti che segue, se esistono ancora.
+    fn follow(&mut self, dt: f32) {
+        for (follow, target) in [
+            (&mut self.eye_follow, &mut self.eye),
+            (&mut self.focus_follow, &mut self.focus),
+        ] {
+            let Some((id, offset)) = follow else { continue };
+            offset.advance(dt);
+            if let Some(t) = self.things.get(id) {
+                let o = offset.value();
+                *target = Glide::still(std::array::from_fn(|i| t.position[i] + o[i]));
+            }
         }
     }
 
@@ -170,6 +191,19 @@ impl Host for World {
             return self.skip(id, s);
         };
         let number = |s: &mut Stack| s.pop().as_f32();
+        // Un nuovo ordine alla telecamera interrompe l'inseguimento.
+        let both = n.name.ends_with("CAMERA_POS_FOC_LENS")
+            || matches!(n.name, "PLAY_CAMERA_PATH" | "END_CAMERA_CONTROL");
+        if both
+            || n.name.starts_with("SET_CAMERA_POSITION")
+            || n.name.starts_with("MOVE_CAMERA_POSITION")
+        {
+            self.eye_follow = None;
+        }
+        if both || n.name.starts_with("SET_CAMERA_FOCUS") || n.name.starts_with("MOVE_CAMERA_FOCUS")
+        {
+            self.focus_follow = None;
+        }
         match n.name {
             "SET_CAMERA_POSITION" => self.eye = Glide::still(s.pop_vector()),
             "SET_CAMERA_FOCUS" => self.focus = Glide::still(s.pop_vector()),
@@ -304,7 +338,9 @@ impl Host for World {
             "SET_PROPERTY" => {
                 let (value, thing, property) = (s.pop(), s.pop().bits, s.pop().bits);
                 if let Some(t) = self.things.get_mut(&thing) {
-                    t.properties.insert(property, value);
+                    let ground = self.ground.as_ref();
+                    let ground = ground.map(|g| g(t.position[0], t.position[2]));
+                    t.set_property(property, value, ground);
                 }
             }
             "GET_DISTANCE" => {
@@ -318,6 +354,36 @@ impl Host for World {
                 let (clip, start) = (self.text(name), self.clock);
                 if let Some(t) = self.things.get_mut(&thing) {
                     t.act = Some(Act { clip, start, loops });
+                }
+            }
+            "OVERRIDE_MESH_WITH_STRING" => {
+                let (name, thing) = (s.pop().bits, s.pop().bits);
+                let path = self.text(name);
+                let file = path.rsplit('\\').next().unwrap_or_default();
+                let mesh = file.strip_suffix(".bwm").unwrap_or(file).to_owned();
+                if let Some(t) = self.things.get_mut(&thing) {
+                    t.mesh = Some(mesh);
+                }
+            }
+            "SET_POSITION_FOLLOW" | "SET_FOCUS_FOLLOW" => {
+                let offset = Glide::still(s.pop_vector());
+                let follow = Some((s.pop().bits, offset));
+                if n.name == "SET_POSITION_FOLLOW" {
+                    self.eye_follow = follow;
+                } else {
+                    self.focus_follow = follow;
+                }
+                self.follow(0.0);
+            }
+            "MOVE_POSITION_FOLLOW_OFFSET" | "MOVE_FOCUS_FOLLOW_OFFSET" => {
+                let (seconds, to) = (number(s), s.pop_vector());
+                let follow = if n.name == "MOVE_POSITION_FOLLOW_OFFSET" {
+                    &mut self.eye_follow
+                } else {
+                    &mut self.focus_follow
+                };
+                if let Some((_, offset)) = follow {
+                    offset.go(to, seconds, (0.0, 0.0));
                 }
             }
             "SET_FOCUS" => {

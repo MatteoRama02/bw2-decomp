@@ -3,14 +3,14 @@
 use crate::{
     mesh::visible,
     render::{DEPTH, SAMPLES},
-    scene::{by_name, Files},
+    scene::{by_name, select_meshes, surface, Detail, Files, Surface},
     texture::Textures,
     Result,
 };
 use bw2_formats::{
     anim::{Library, IDENTITY},
     archive::Archive,
-    model::Model,
+    model::{Mesh, Model, Weights},
 };
 use bw2_world::ClipInfo;
 use glam::{Mat4, Vec3};
@@ -23,7 +23,7 @@ const DETAIL: [f32; 2] = [25.0, 70.0];
 /// Un personaggio in un fotogramma.
 #[derive(Debug, Clone)]
 pub struct Figure {
-    pub model: &'static str,
+    pub model: String,
     pub clip: String,
     pub time: f32,
     pub position: [f32; 3],
@@ -93,14 +93,14 @@ struct Bones {
 
 pub struct Actors {
     studio: Studio,
-    skins: HashMap<&'static str, Option<Skin>>,
+    skins: HashMap<String, Option<Skin>>,
     solid: wgpu::RenderPipeline,
     cutout: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     bones: Bones,
     instances: wgpu::Buffer,
     /// Modello e livello di dettaglio delle figure visibili, nell'ordine delle istanze.
-    shown: Vec<(&'static str, usize)>,
+    shown: Vec<(String, usize)>,
 }
 
 fn storage(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, capacity: u64) -> Bones {
@@ -232,11 +232,18 @@ impl Actors {
             .get(&format!("{name}.bwm"))
             .ok_or("modello assente")?;
         let model = Model::parse(&self.studio.archive.read(entry)?)?;
-        if model.skin.is_empty() {
-            return Err("modello senza scheletro".into());
-        }
+        // Un oggetto rigido è un modello con un osso solo.
+        let rigid = model.skin.is_empty();
+        let single = Weights {
+            bones: [0; 4],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let skin = model
+            .skin
+            .iter()
+            .chain(rigid.then_some(&single).into_iter().cycle());
         let mut data = Vec::with_capacity(model.vertices.len() * 52);
-        for (v, w) in model.vertices.iter().zip(&model.skin) {
+        for (v, w) in model.vertices.iter().zip(skin) {
             for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
                 data.extend(f.to_le_bytes());
             }
@@ -244,9 +251,23 @@ impl Actors {
             w.weights.iter().for_each(|f| data.extend(f.to_le_bytes()));
         }
         let mut levels = Vec::new();
-        for mesh in &model.meshes {
+        let meshes: Vec<Vec<&Mesh>> = if rigid {
+            let selected = select_meshes(&model);
+            let level = |skip| {
+                let shown = selected.iter().filter(|(_, d)| *d != skip);
+                shown.map(|(m, _)| *m).collect()
+            };
+            vec![level(Detail::Far), level(Detail::Near)]
+        } else {
+            model.meshes.iter().map(|m| vec![m]).collect()
+        };
+        for level in meshes {
             let mut parts = Vec::new();
-            for p in mesh.parts.iter().filter(|p| !p.indices.is_empty()) {
+            for p in level
+                .iter()
+                .flat_map(|m| &m.parts)
+                .filter(|p| !p.indices.is_empty())
+            {
                 let material = &model.materials[p.material];
                 let file = material.diffuse.to_lowercase();
                 // Le versioni "_box" sono scatole per le grandi distanze.
@@ -258,7 +279,8 @@ impl Actors {
                     None => None,
                 };
                 let texture = textures.bind_or_missing(device, queue, dds.as_deref());
-                let cutout = material.kind.to_lowercase().contains("alpha");
+                let kind = material.kind.to_lowercase();
+                let cutout = kind.contains("alpha") || matches!(surface(&kind), Surface::Cutout);
                 parts.push((p.indices.clone(), texture, cutout));
             }
             if !parts.is_empty() {
@@ -281,7 +303,7 @@ impl Actors {
             vertices: buffer(&data, wgpu::BufferUsages::VERTEX),
             indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
             levels,
-            bones: model.bone_count,
+            bones: model.bone_count.max(1),
             // Braccia e salti escono dalla posa di riposo: il margine è abbondante.
             radius: 1.5
                 * model
@@ -304,14 +326,14 @@ impl Actors {
         self.shown.clear();
         let (mut bones, mut instances) = (Vec::<[f32; 4]>::new(), Vec::<u8>::new());
         for f in figures {
-            if !self.skins.contains_key(f.model) {
-                let skin = self.load(device, queue, textures, f.model);
+            if !self.skins.contains_key(&f.model) {
+                let skin = self.load(device, queue, textures, &f.model);
                 if let Err(e) = &skin {
                     eprintln!("{}: {e}", f.model);
                 }
-                self.skins.insert(f.model, skin.ok());
+                self.skins.insert(f.model.clone(), skin.ok());
             }
-            let Some(Some(skin)) = self.skins.get(f.model) else {
+            let Some(Some(skin)) = self.skins.get(&f.model) else {
                 continue;
             };
             let (centre, r) = (Vec3::from(f.position), Vec3::splat(skin.radius * f.scale));
@@ -337,7 +359,8 @@ impl Actors {
             instances.extend(base.to_le_bytes());
             let distance = centre.distance(eye);
             let level = DETAIL.iter().filter(|&&d| distance > d).count();
-            self.shown.push((f.model, level.min(skin.levels.len() - 1)));
+            self.shown
+                .push((f.model.clone(), level.min(skin.levels.len() - 1)));
         }
         if !self.shown.is_empty() {
             let size = bones.len() as u64 * 16;

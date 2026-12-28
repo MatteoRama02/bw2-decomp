@@ -11,8 +11,8 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 44 realizzate su 1.106 (telecamera, dissolvenze, timer, dialoghi senza audio) |
-| Scene del gioco nel visualizzatore | Telecamera, persone e animali animati; effetti, audio e altri oggetti creati dagli script mancano |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 49 realizzate su 1.106 (telecamera, dissolvenze, timer, dialoghi senza audio) |
+| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; mancano effetti, audio, eserciti e creatura |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
 | Modelli `.bwm`, statici e con scheletro | 819 su 822 leggibili |
@@ -56,6 +56,9 @@ cargo build --release
 
 # Guarda una scena: l'arrivo sulla quarta isola
 ./target/release/bw2-viewer percorso/Land4.ter --play percorso/Land4.chl Land4Intro
+
+# Alcune scene contano su oggetti preparati da altri script: si indicano prima
+./target/release/bw2-viewer percorso/Land4.ter --play percorso/Land4.chl NO_Setup,NO_Intro
 ```
 
 Gli script `.chl` si trovano in `Scripts/BW2`, l'archivio in `Data` e i terreni in `Data/landscape/BW2`, nella cartella del gioco installato.
@@ -112,7 +115,7 @@ I modelli di tipo 3 hanno anche uno scheletro. I vertici sono divisi in nove flu
 
 Un `.al` contiene uno scheletro (nome e genitore di ogni osso) e le sue animazioni. Il primo fotogramma ha rotazioni e spostamenti completi; i successivi solo quelli che cambiano, a 16 bit: tre componenti del quaternione, e spostamenti rispetto al primo fotogramma. Ogni trasformazione è relativa all'osso genitore, ma espressa nello spazio del modello: a riposo è l'identità e si applica direttamente ai vertici.
 
-La corrispondenza fra i numeri dei personaggi negli script e i modelli è in `cast.rs`, ricostruita dai nomi. Gli indigeni usano per ora i modelli greci e Black Annis quello di un'altra donna. Velocità della camminata e appoggio al terreno sono approssimazioni.
+La corrispondenza fra i numeri dei personaggi negli script e i modelli è in `cast.rs`, ricostruita dai nomi. Gli indigeni usano per ora i modelli greci e Black Annis quello di un'altra donna. Gli oggetti ricevono il modello dallo script stesso (`OVERRIDE_MESH_WITH_STRING`) o da un numero, che `cast.rs` abbina solo quando l'uso negli script lo rende chiaro. Velocità della camminata e appoggio al terreno sono approssimazioni.
 
 ## Perché non è una decompilazione completa
 

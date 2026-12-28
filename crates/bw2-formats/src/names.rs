@@ -80,6 +80,11 @@ fn prop(name: &str) -> Option<String> {
         }
         ["moai", mood] => format!("m_moai_{mood}"),
         ["monolith", way] => format!("m_generic_monolith_{way}"),
+        ["round", "rock", size] => format!("m_boulder_{size}"),
+        // L'unica scala fra i modelli è quella greca.
+        ["japanese", "ladder"] => "m_greek_tf_ladder_n".into(),
+        ["nutoil", "barrel"] => "m_norse_tf_barrel01_n".into(),
+        ["plant", "normal"] => "m_foliage_plantnormal".into(),
         ["bonfire"] => "m_generic_bonfire".into(),
         ["palm", "stump"] => "m_foliage_palmstump".into(),
         ["norse", "graveyard"] => "m_landmark_norsegraveyard".into(),
@@ -118,6 +123,8 @@ mod tests {
             ("AZTEC_ABODE_UNIVERSITY", "m_aztecstudy"),
             ("GREEK_ABODE_UNIVERSITY", "m_greekuniversity"),
             ("NORSE_ABODE_LUMBERMILL", "m_norse_lumbermill"),
+            ("NutOil Barrel", "m_norse_tf_barrel01_n"),
+            ("Round Rock Large", "m_boulder_large"),
             ("Rock Sharp Small", "m_rock_sharp_small"),
             ("Norse Wall 4 180", "m_norse_tf_wall04_180_n"),
             ("Japenese bench 2", "m_japanese_tf_bench02_n"),

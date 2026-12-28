@@ -1,15 +1,20 @@
 //! Quale modello e quali animazioni usa ogni personaggio creato dagli script.
 
 /// Tipi di oggetto degli script.
+const FEATURE: u32 = 3;
 const VILLAGER: u32 = 4;
 const CHILD: u32 = 5;
 const ANIMAL: u32 = 6;
+const OBJECT: u32 = 8;
+const ROCK: u32 = 33;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub model: &'static str,
     pub idle: &'static str,
     pub walk: &'static str,
+    /// Per chi va più veloce del passo.
+    pub run: &'static str,
 }
 
 const fn man(model: &'static str) -> Look {
@@ -17,6 +22,7 @@ const fn man(model: &'static str) -> Look {
         model,
         idle: "a_p_stand",
         walk: "a_p_walk_male_neutral",
+        run: "a_p_run_male_neutral",
     }
 }
 const fn woman(model: &'static str) -> Look {
@@ -24,12 +30,14 @@ const fn woman(model: &'static str) -> Look {
         model,
         idle: "a_p_stand",
         walk: "a_p_walk_female_neutral",
+        run: "a_p_run_female_neutral",
     }
 }
 const NYMPH: Look = Look {
     model: "s_nymph",
     idle: "a_p_l9islandofnymph_nymph_hovering_idle1",
     walk: "a_nymph_float_forwards_walk",
+    run: "a_nymph_float_forwards_walk",
 };
 
 /// Popoli nell'ordine del gioco, sette mestieri ciascuno: uomini, donne, bambini.
@@ -109,7 +117,12 @@ const NAMED: [Look; 44] = [
 ];
 
 const fn animal(model: &'static str, idle: &'static str, walk: &'static str) -> Look {
-    Look { model, idle, walk }
+    Look {
+        model,
+        idle,
+        walk,
+        run: walk,
+    }
 }
 const ANIMALS: [Look; 24] = [
     animal("s_bear", "a_bear_idle1", "a_bear_walk"),
@@ -153,6 +166,43 @@ const ANIMALS: [Look; 24] = [
     animal("s_camel", "a_camels_idle1", "a_camels_walk"),
     animal("s_llama", "a_llama_idle1", "a_llama_walk"),
 ];
+
+/// Modelli degli oggetti senza vita, riconosciuti da come li usano gli script.
+/// Mancano quelli che resterebbero indovinati.
+pub fn prop(kind: u32, sub_kind: u32) -> Option<&'static str> {
+    Some(match (kind, sub_kind) {
+        (FEATURE, 86) => "m_aztec_oilrefinery",
+        (FEATURE, 87) => "m_aztec_oilpump",
+        (FEATURE, 101) => "m_7samurai_base",
+        (FEATURE, 107) => "m_creaturestatue_ape",
+        (FEATURE, 108) => "m_creaturestatue_lion",
+        (FEATURE, 109) => "m_creaturestatue_wolf",
+        (FEATURE, 110) => "m_creaturestatue_cow",
+        (FEATURE, 111) => "m_creaturestatue_tiger",
+        (FEATURE, 115) => "m_genericcouldron",
+        (FEATURE, 118) => "m_genericdugearth_large",
+        (OBJECT | ROCK, sub) => match sub {
+            0 => "m_boulder_small",
+            1 => "m_boulder_medium",
+            2 | 9 | 45 | 85 => "m_boulder_large",
+            8 => "m_genericcampfire",
+            23 => "m_generic_monolith_vertical",
+            30 => "m_greek_tf_barrel01_n",
+            // Barili d'olio: le loro cataste usano la texture norrena.
+            35 | 49 => "m_norse_tf_barrel01_n",
+            36 => "m_greek_tf_urn01_n",
+            37 => "m_greek_tf_urn02_n",
+            38 => "m_greek_tf_urn03_n",
+            39 => "m_greek_tf_urn04_n",
+            52 => "m_breakablestones02",
+            54 => "m_breakablestones03",
+            56 => "m_breakablestones04",
+            122 => "m_greek_fence4_n",
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
 
 /// `id` distingue due personaggi uguali, per alternare le varianti.
 pub fn look(kind: u32, sub_kind: u32, id: u32) -> Option<Look> {

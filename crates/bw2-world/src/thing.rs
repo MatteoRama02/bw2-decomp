@@ -6,10 +6,17 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Proprietà il cui valore iniziale non è zero.
 const HEALTH: u32 = 1;
+const ANGLE: u32 = 2;
 const SCALE: u32 = 8;
+const SPEED: u32 = 12;
+/// Altezza sul terreno.
+const ALTITUDE: u32 = 25;
+const MARKER: u32 = 1;
+/// Gli script misurano la velocità in unità per turno, e i turni sono dieci al secondo.
+const TURNS: f32 = 10.0;
 /// Passo di chi cammina, in unità al secondo: quello dell'animazione maschile normale.
 const WALK_SPEED: f32 = 1.4;
-/// Gli script danno a persone e animali una quota imprecisa, a volte metri sotto il terreno.
+/// Gli script danno agli oggetti una quota imprecisa, a volte metri sotto il terreno.
 /// Chi è sepolto sale in superficie; chi è sospeso scende solo se manca meno di così,
 /// altrimenti sta su qualcos'altro.
 const SETTLE: f32 = 1.5;
@@ -40,6 +47,8 @@ pub struct Thing {
     pub position: Vec3,
     /// Direzione dello sguardo sul piano, lunga 1.
     pub facing: [f32; 2],
+    /// Modello scelto dallo script al posto di quello normale.
+    pub mesh: Option<String>,
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
     pub(crate) walk: Option<Walk>,
@@ -52,6 +61,7 @@ impl Thing {
             sub_kind,
             position,
             facing: [0.0, -1.0],
+            mesh: None,
             properties: BTreeMap::new(),
             act: None,
             walk: None,
@@ -59,7 +69,7 @@ impl Thing {
     }
 
     pub(crate) fn settle(&mut self, ground: f32) {
-        if (4..=6).contains(&self.kind) && self.position[1] - ground < SETTLE {
+        if self.kind != MARKER && self.position[1] - ground < SETTLE {
             self.position[1] = ground;
         }
     }
@@ -67,8 +77,33 @@ impl Thing {
     pub(crate) fn property(&self, id: u32) -> Value {
         self.properties.get(&id).copied().unwrap_or(match id {
             HEALTH | SCALE => Value::float(1.0),
+            SPEED => Value::float(WALK_SPEED / TURNS),
+            ANGLE => Value::float(self.facing[0].atan2(-self.facing[1]).to_degrees()),
             _ => Value::ZERO,
         })
+    }
+
+    pub(crate) fn set_property(&mut self, id: u32, value: Value, ground: Option<f32>) {
+        match id {
+            // Non resta memorizzato: lo sguardo può cambiare anche camminando.
+            ANGLE => {
+                let (sin, cos) = value.as_f32().to_radians().sin_cos();
+                self.facing = [sin, -cos];
+                return;
+            }
+            ALTITUDE => {
+                let old = self.property(ALTITUDE).as_f32();
+                let ground = ground.unwrap_or(self.position[1] - old);
+                self.position[1] = ground + value.as_f32();
+            }
+            _ => {}
+        }
+        self.properties.insert(id, value);
+    }
+
+    /// Velocità di chi cammina, in unità al secondo.
+    pub fn speed(&self) -> f32 {
+        self.property(SPEED).as_f32() * TURNS
     }
 
     pub fn scale(&self) -> f32 {
@@ -113,7 +148,7 @@ impl Thing {
         if let Some(to) = self.walk.as_ref().map(|w| w.to) {
             self.face(to);
             let (x, z) = (to[0] - self.position[0], to[2] - self.position[2]);
-            let (left, step) = (x.hypot(z), WALK_SPEED * dt);
+            let (left, step) = (x.hypot(z), self.speed() * dt);
             if left <= step {
                 self.position = to;
                 self.walk = None;

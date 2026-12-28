@@ -4,6 +4,11 @@ use crate::{actors::Figure, camera::Camera, cast, render::Extras, scene::Scene, 
 use bw2_script::{native, Program};
 use bw2_world::{Game, Thing, World};
 
+/// Velocità con cui sono state disegnate le animazioni di passo e di corsa.
+const WALK_SPEED: f32 = 1.4;
+const RUN_SPEED: f32 = 5.5;
+const RUN_FROM: f32 = 2.5;
+
 pub struct Show {
     game: Game<'static>,
 }
@@ -20,9 +25,12 @@ impl Show {
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
         let mut game = Game::new(program, world);
-        game.vm
-            .start(script, &[])
-            .ok_or_else(|| format!("script {script} assente"))?;
+        // Alcune scene contano su oggetti preparati da altri script: si avviano nell'ordine dato.
+        for name in script.split(',') {
+            game.vm
+                .start(name, &[])
+                .ok_or_else(|| format!("script {name} assente"))?;
+        }
         Ok(Self { game })
     }
 
@@ -58,17 +66,32 @@ impl Show {
     fn figures(&self) -> Vec<Figure> {
         let world = &self.game.world;
         let figure = |(&id, t): (&u32, &Thing)| {
-            let look = cast::look(t.kind, t.sub_kind, id)?;
-            let (clip, start) = match (t.animation(), t.walking_since()) {
-                (Some(a), _) => a,
-                (None, Some(since)) => (look.walk, since),
+            let look = cast::look(t.kind, t.sub_kind, id);
+            let model = match (&t.mesh, look) {
+                (Some(mesh), _) => mesh.as_str(),
+                (None, Some(look)) => look.model,
+                (None, None) => cast::prop(t.kind, t.sub_kind)?,
+            };
+            let now = world.clock();
+            let (clip, time) = match (t.animation(), t.walking_since(), look) {
+                (Some((clip, start)), ..) => (clip, now - start),
+                (None, Some(since), Some(look)) => {
+                    // L'animazione tiene il passo della velocità scelta dallo script.
+                    let (clip, natural) = if t.speed() > RUN_FROM {
+                        (look.run, RUN_SPEED)
+                    } else {
+                        (look.walk, WALK_SPEED)
+                    };
+                    (clip, (now - since) * t.speed() / natural)
+                }
                 // Sfasati, per non muoversi tutti all'unisono.
-                (None, None) => (look.idle, -(id as f32) * 0.37),
+                (None, None, Some(look)) => (look.idle, now + id as f32 * 0.37),
+                (None, _, None) => ("", 0.0),
             };
             Some(Figure {
-                model: look.model,
+                model: model.to_owned(),
                 clip: clip.to_owned(),
-                time: world.clock() - start,
+                time,
                 position: t.position,
                 facing: t.facing,
                 scale: t.scale(),

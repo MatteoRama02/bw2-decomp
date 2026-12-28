@@ -202,3 +202,63 @@ fn people_stand_on_the_ground_unless_they_are_high_above_it() {
         assert_eq!(w.things()[&s.pop().bits].position[1], expected);
     }
 }
+
+#[test]
+fn camera_follows_a_thing_until_told_otherwise() {
+    let mut w = world();
+    let mut s = Stack::default();
+    let floats = |s: &mut Stack, v: &[f32]| v.iter().for_each(|&f| s.push(Value::float(f)));
+    s.push(Value::int(4));
+    s.push(Value::int(24));
+    floats(&mut s, &[0.0; 3]);
+    w.call(151, &mut s);
+    let man = s.pop();
+    s.push(man);
+    floats(&mut s, &[0.0, 5.0, 10.0]);
+    w.call(376, &mut s);
+    assert_eq!(w.view().eye, [0.0, 5.0, 10.0]);
+    // Cammina di 2 unità al secondo, mentre la distanza della telecamera raddoppia.
+    s.push(Value::int(12));
+    s.push(man);
+    floats(&mut s, &[0.2]);
+    w.call(146, &mut s);
+    s.push(man);
+    floats(&mut s, &[20.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    w.call(157, &mut s);
+    floats(&mut s, &[0.0, 5.0, 20.0, 1.0]);
+    w.call(651, &mut s);
+    w.advance(1.0);
+    let eye = w.view().eye;
+    assert!((eye[0] - 2.0).abs() < 1e-4 && eye[2] == 20.0, "{eye:?}");
+    floats(&mut s, &[1.0, 2.0, 3.0]);
+    w.call(128, &mut s);
+    w.advance(1.0);
+    assert_eq!(w.view().eye, [1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn altitude_is_measured_from_the_ground_and_angle_turns() {
+    let mut w = world();
+    w.ground = Some(Box::new(|_, _| 10.0));
+    let mut s = Stack::default();
+    for v in [
+        Value::int(8),
+        Value::int(38),
+        Value::float(0.0),
+        Value::float(9.0),
+        Value::float(0.0),
+    ] {
+        s.push(v);
+    }
+    w.call(151, &mut s);
+    let pot = s.pop();
+    for (property, value) in [(25, -0.1), (2, 90.0)] {
+        s.push(Value::int(property));
+        s.push(pot);
+        s.push(Value::float(value));
+        w.call(146, &mut s);
+    }
+    let t = &w.things()[&pot.bits];
+    assert!((t.position[1] - 9.9).abs() < 1e-4);
+    assert!((t.facing[0] - 1.0).abs() < 1e-4 && t.facing[1].abs() < 1e-4);
+}

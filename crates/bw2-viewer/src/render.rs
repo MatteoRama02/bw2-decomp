@@ -1,0 +1,244 @@
+use crate::{
+    camera::Camera,
+    mesh::{Chunk, Mesh, Vertex},
+};
+use glam::Vec3;
+use wgpu::util::DeviceExt;
+
+const SAMPLES: u32 = 4;
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+pub struct Renderer {
+    terrain: wgpu::RenderPipeline,
+    water: wgpu::RenderPipeline,
+    seabed: wgpu::RenderPipeline,
+    globals: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    chunks: Vec<Chunk>,
+    size: Vec3,
+    water_level: f32,
+    format: wgpu::TextureFormat,
+    targets: Option<(u32, u32, wgpu::TextureView, wgpu::TextureView)>,
+}
+
+impl Renderer {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, mesh: Mesh) -> Self {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+        let buffer = |contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            })
+        };
+        let globals = buffer(
+            &[0; 96],
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4];
+        let vertex = wgpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &attributes,
+        };
+        let pipeline = |vs: &str,
+                        fs: &str,
+                        buffers: &[wgpu::VertexBufferLayout],
+                        topology,
+                        cull_mode,
+                        write| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(vs),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology,
+                    cull_mode,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: write,
+                    depth_compare: wgpu::CompareFunction::Greater,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        Self {
+            terrain: pipeline(
+                "terrain_vs",
+                "terrain_fs",
+                &[vertex],
+                wgpu::PrimitiveTopology::TriangleList,
+                Some(wgpu::Face::Back),
+                true,
+            ),
+            water: pipeline(
+                "water_vs",
+                "water_fs",
+                &[],
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                false,
+            ),
+            seabed: pipeline(
+                "water_vs",
+                "seabed_fs",
+                &[],
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                true,
+            ),
+            globals,
+            bind,
+            vertices: buffer(
+                bytemuck::cast_slice(&mesh.vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                bytemuck::cast_slice(&mesh.indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            chunks: mesh.chunks,
+            size: mesh.size,
+            water_level: mesh.water,
+            format,
+            targets: None,
+        }
+    }
+
+    /// Disegna un fotogramma e restituisce quanti blocchi di terreno erano visibili.
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        (w, h): (u32, u32),
+        camera: &Camera,
+    ) -> usize {
+        if self.targets.as_ref().is_none_or(|t| (t.0, t.1) != (w, h)) {
+            let make = |format| {
+                device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: None,
+                        size: wgpu::Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: SAMPLES,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default())
+            };
+            self.targets = Some((w, h, make(self.format), make(DEPTH)));
+        }
+        let Some((_, _, colour, depth)) = &self.targets else {
+            return 0;
+        };
+        let matrix = camera.matrix(w as f32 / h as f32);
+        let mut data = matrix.to_cols_array().to_vec();
+        data.extend(camera.eye.extend(1.0).to_array());
+        data.extend([self.water_level, self.size.x, self.size.z, 0.0]);
+        queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&data));
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: colour,
+                resolve_target: Some(view),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.42,
+                        g: 0.60,
+                        b: 0.78,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_bind_group(0, &self.bind, &[]);
+        pass.set_pipeline(&self.terrain);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        let mut visible = 0;
+        for c in self.chunks.iter().filter(|c| c.visible(&matrix)) {
+            pass.draw_indexed(c.indices.clone(), 0, 0..1);
+            visible += 1;
+        }
+        pass.set_pipeline(&self.seabed);
+        pass.draw(0..4, 1..2);
+        pass.set_pipeline(&self.water);
+        pass.draw(0..4, 0..1);
+        visible
+    }
+
+    pub fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+}

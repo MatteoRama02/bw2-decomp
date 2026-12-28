@@ -1,5 +1,14 @@
+mod assets;
+
 use bw2_script::{disassemble, Opcode, Program};
 use std::{collections::BTreeMap, env, error::Error, fs, path::Path, process::ExitCode};
+
+const USAGE: &str = "uso:
+  bw2-tools check FILE.chl...
+  bw2-tools disasm FILE.chl USCITA.txt
+  bw2-tools list Everything.stuff
+  bw2-tools extract Everything.stuff FILTRO CARTELLA
+  bw2-tools terrain FILE.ter USCITA.png";
 
 fn check(path: &Path) -> Result<(), Box<dyn Error>> {
     let bytes = fs::read(path)?;
@@ -48,7 +57,10 @@ fn main() -> ExitCode {
                 fs::write(output, disassemble(&p))?;
                 Ok(())
             })(),
-            _ => Err("uso: bw2-tools check FILE.chl... | disasm FILE.chl USCITA.txt".into()),
+            ["list", archive] => assets::list(archive),
+            ["extract", archive, filter, output] => assets::extract(archive, filter, output),
+            ["terrain", input, output] => assets::terrain(input, output),
+            _ => Err(USAGE.into()),
         };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -4,3 +4,6 @@ target/
 *.stuff
 *.lug
 *.iso
+*.ter
+*.bwm
+*.dds

@@ -1,0 +1,72 @@
+use bw2_formats::{archive::*, container, rle, terrain::Terrain};
+use std::io::Cursor;
+
+fn archive(name: &str, offset: u32) -> Vec<u8> {
+    let mut b = b"ciao".to_vec();
+    let mut r = [0u8; 268];
+    r[..name.len()].copy_from_slice(name.as_bytes());
+    r[256..260].copy_from_slice(&offset.to_le_bytes());
+    r[260..264].copy_from_slice(&4u32.to_le_bytes());
+    b.extend(r);
+    b.extend(4u32.to_le_bytes());
+    b
+}
+
+#[test]
+fn rle_run_lengths() {
+    let mut d = vec![1];
+    d.extend((3u32 + 300 + 70000).to_le_bytes());
+    d.extend([7, 7, 3, 9, 9, 0, 44, 1, 5, 5, 1]);
+    d.extend(70000u32.to_le_bytes());
+    let o = rle::decode(&d, 1, 70303).unwrap();
+    assert_eq!(
+        (o.len(), o[2], o[3], o[302], o[303], o[70302]),
+        (70303, 7, 9, 9, 5, 5)
+    );
+    assert_eq!(rle::decode(&[0, 1, 2, 3, 4], 2, 2).unwrap(), [1, 2, 3, 4]);
+}
+
+#[test]
+fn rle_rejects_bad_input() {
+    let h = [1, 4, 0, 0, 0];
+    for tail in [
+        &[7u8, 7][..],
+        &[7, 7, 200],
+        &[7, 7, 1, 1, 0, 0, 0],
+        &[7, 7, 4, 9],
+        &[],
+    ] {
+        assert!(
+            rle::decode(&[&h[..], tail].concat(), 1, 4).is_err(),
+            "{tail:?}"
+        );
+    }
+}
+
+#[test]
+fn archive_reads_and_checks_bounds() {
+    let mut a = Archive::open(Cursor::new(archive("data\\a.txt", 0))).unwrap();
+    let e = a.entries[0].clone();
+    assert_eq!(a.read(&e).unwrap(), b"ciao");
+    assert!(Archive::open(Cursor::new(archive("a", 1))).is_err());
+}
+
+#[test]
+fn extraction_never_escapes() {
+    for bad in ["..\\a", "\\a", "C:\\a", "a\\..\\..\\b", "a//b", ""] {
+        let e = Entry {
+            name: bad.into(),
+            offset: 0,
+            size: 0,
+            modified: 0,
+        };
+        assert!(e.safe_path().is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn container_and_terrain_reject_garbage() {
+    assert!(container::parse(b"LiOnHeAdHeader").is_err());
+    assert!(Terrain::parse(b"LiOnHeAd").is_err());
+    assert!(Terrain::parse(b"").is_err());
+}

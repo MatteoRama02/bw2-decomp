@@ -1,0 +1,13 @@
+[package]
+name = "bw2-viewer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bw2-formats = { path = "../bw2-formats" }
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.29"
+png = "0.17"
+pollster = "0.4"
+wgpu = "24"
+winit = "0.30"

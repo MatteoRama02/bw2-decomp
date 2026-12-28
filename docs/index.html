@@ -39,7 +39,7 @@ footer{padding:2rem clamp(1.5rem,5vw,4.5rem);border-top:1px solid #c9c3b2;font-s
 <header class="split hero">
   <div>
     <h1>Black &amp; White&nbsp;2, un pezzo alla volta, in Rust</h1>
-    <p>bw2-decomp ricostruisce i formati del gioco del 2005 per arrivare a un motore nativo su macOS e Windows. Non è ancora giocabile: oggi legge, riscrive e disassembla gli script delle mappe.</p>
+    <p>bw2-decomp ricostruisce i formati del gioco del 2005 per arrivare a un motore nativo su macOS e Windows. Non è ancora giocabile: oggi si possono esplorare le isole in 3D, estrarre gli asset e leggere gli script delle mappe.</p>
     <a class="btn" href="https://github.com/MatteoRama02/bw2-decomp">Apri il codice su GitHub</a>
   </div>
   <div class="dark">
@@ -56,8 +56,8 @@ footer{padding:2rem clamp(1.5rem,5vw,4.5rem);border-top:1px solid #c9c3b2;font-s
     <ul>
       <li>La macchina virtuale che esegue gli script.</li>
       <li>I nomi e il comportamento delle funzioni native.</li>
-      <li>Modelli, texture, terreni e audio.</li>
-      <li>Rendering, fisica e IA della creatura. L'eseguibile originale è cifrato e il progetto non aggira la protezione: queste parti vanno riscritte.</li>
+      <li>Modelli, animazioni, vegetazione e audio.</li>
+      <li>Fisica, regole di gioco e IA della creatura. L'eseguibile originale è cifrato e il progetto non aggira la protezione: queste parti vanno riscritte.</li>
     </ul>
   </div>
   <div>
@@ -65,15 +65,17 @@ footer{padding:2rem clamp(1.5rem,5vw,4.5rem);border-top:1px solid #c9c3b2;font-s
     <ul>
       <li>Il formato <code>.chl</code>, versione 12, sezione per sezione.</li>
       <li>Un disassemblatore che risolve variabili, salti e chiamate tra script.</li>
-      <li>Una libreria Rust senza dipendenze esterne, riutilizzabile per mod e strumenti.</li>
+      <li>Le dieci isole, visibili in 3D con Metal, Direct3D 12 o Vulkan.</li>
+      <li>L'archivio degli asset: 3.928 file da elencare ed estrarre.</li>
+      <li>Librerie Rust per i formati, senza dipendenze esterne, riutilizzabili per mod e strumenti.</li>
     </ul>
   </div>
 </section>
 <section class="wide">
   <h2>Provalo con la tua copia</h2>
-  <p>Servono Rust stabile e i file <code>.chl</code> nella cartella <code>Scripts/BW2</code> del gioco installato.</p>
+  <p>Servono Rust stabile e i file del gioco installato: i terreni sono in <code>Data/landscape/BW2</code>, gli script in <code>Scripts/BW2</code>.</p>
 <pre><code>cargo build --release
-./target/release/bw2-tools check Land1.chl
+./target/release/bw2-viewer Land1.ter
 ./target/release/bw2-tools disasm Land1.chl Land1.txt</code></pre>
   <p>Test e lint passano su macOS. Per Windows è verificata la compilazione, non ancora l'esecuzione.</p>
 </section>

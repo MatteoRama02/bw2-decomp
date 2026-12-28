@@ -2,7 +2,7 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: è completo solo il primo tassello, il formato degli script.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset ed esplorare le isole in 3D.
 
 ## Stato
 
@@ -12,10 +12,13 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Da fare |
 | Nomi e comportamento delle funzioni native | Da fare |
-| Archivio `Everything.stuff`, modelli, texture, terreni, audio | Da fare |
-| Rendering, fisica, IA della creatura | Da fare |
+| Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
+| Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
+| Visualizzatore 3D delle isole | Funziona, senza texture di dettaglio, edifici e vegetazione |
+| Modelli `.bwm`, animazioni, audio | Da fare |
+| Fisica, regole di gioco, IA della creatura | Da fare |
 
-Verificato sui 10 file `.chl` del disco europeo: 380.191 istruzioni e 1.196 script, riscritti identici all'originale byte per byte.
+Verificato sui 10 file `.chl` del disco europeo: 380.191 istruzioni e 1.196 script, riscritti identici all'originale byte per byte. Letti senza errori anche i 10 terreni e l'indice dei 3.928 file dell'archivio.
 
 Test e lint passano su macOS (Apple Silicon). Per Windows è stata verificata la compilazione del codice (`cargo check`), non ancora l'esecuzione.
 
@@ -31,9 +34,18 @@ cargo build --release
 
 # Produce un listato leggibile
 ./target/release/bw2-tools disasm percorso/Land1.chl Land1.txt
+
+# Elenca o estrae i file dell'archivio il cui nome contiene un testo
+./target/release/bw2-tools list percorso/Everything.stuff
+./target/release/bw2-tools extract percorso/Everything.stuff textures uscita/
+
+# Esplora un'isola in 3D
+./target/release/bw2-viewer percorso/Land1.ter
 ```
 
-I file `.chl` si trovano nella cartella `Scripts/BW2` del gioco installato.
+Gli script `.chl` si trovano in `Scripts/BW2`, l'archivio in `Data` e i terreni in `Data/landscape/BW2`, nella cartella del gioco installato.
+
+Nel visualizzatore: WASD per muoversi, Q ed E per scendere e salire, Maiusc per accelerare, trascinamento per guardare, Esc per uscire. Usa Metal su macOS e Direct3D 12 o Vulkan su Windows.
 
 Per usare solo la libreria:
 
@@ -56,6 +68,12 @@ Interi a 32 bit little-endian, stringhe terminate da zero. Le sezioni sono in qu
 8. Valori delle variabili globali.
 
 Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libreria degli script, e le funzioni native sono note solo per numero.
+
+## Archivio e terreni
+
+`Everything.stuff` contiene i file uno dopo l'altro. Gli ultimi 4 byte danno l'offset dell'indice, fatto di record da 268 byte: nome (256), offset, dimensione, data Unix.
+
+I `.ter` sono contenitori `LiOnHeAd`: blocchi con nome (32 byte), dimensione e contenuto. Le quote sono interi a 16 bit su una griglia 1024×1024, con passo 5 e fattore 0,0625. Le mappe sono compresse con un RLE in cui due elementi uguali di fila sono seguiti dalla lunghezza totale della sequenza.
 
 ## Perché non è una decompilazione completa
 

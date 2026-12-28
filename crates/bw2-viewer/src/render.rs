@@ -5,10 +5,12 @@ use crate::{
     ground::Ground,
     mesh::{Chunk, Vertex},
     objects::Objects,
+    panel::Panel,
     scene::Scene,
     sprites::Sprites,
     subtitle::{Place, Subtitles},
     texture::Textures,
+    toolbar::{Bar, HEIGHT},
 };
 use glam::Vec3;
 use wgpu::util::DeviceExt;
@@ -26,6 +28,7 @@ pub struct Extras {
     /// Obiettivi, uno per riga.
     pub list: Option<String>,
     pub sprites: Vec<Sprite>,
+    pub bar: Bar,
 }
 
 /// Altezza di ciascuna banda, come parte di mezzo schermo.
@@ -40,6 +43,7 @@ pub struct Renderer {
     textures: Textures,
     actors: Option<Actors>,
     subtitles: Option<Subtitles>,
+    panel: Option<Panel>,
     sprites: Option<Sprites>,
     ground: wgpu::BindGroup,
     layer_count: f32,
@@ -175,11 +179,15 @@ impl Renderer {
             &scene.textures,
             &textures,
         );
+        let panel = scene.font.clone();
+        let panel =
+            panel.map(|f| Panel::new((device, queue), format, &textures, f, &scene.interface));
         Self {
             objects,
             textures,
             actors,
             sprites,
+            panel,
             subtitles: scene.font.map(|f| Subtitles::new(device, format, f)),
             ground: ground.bind,
             layer_count: scene.splat.layer_count() as f32,
@@ -297,13 +305,17 @@ impl Renderer {
             s.prepare((device, queue), &self.textures, &extras.sprites, view);
         }
         if let Some(s) = &mut self.subtitles {
+            let cover = extras.bar.cover / HEIGHT;
             let texts = [
                 (Place::Subtitle, &extras.subtitle),
                 (Place::List, &extras.list),
             ];
             for (place, text) in texts {
-                s.prepare((device, queue), place, text.as_deref(), (w, h));
+                s.prepare((device, queue), place, text.as_deref(), cover, (w, h));
             }
+        }
+        if let Some(p) = &mut self.panel {
+            p.prepare((device, queue), &self.textures, &extras.bar, (w, h));
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
@@ -355,6 +367,9 @@ impl Renderer {
         if extras.widescreen || extras.fade[3] > 0.0 {
             pass.set_pipeline(&self.overlay);
             pass.draw(0..4, 0..1);
+        }
+        if let Some(p) = &self.panel {
+            p.draw(&mut pass);
         }
         if let Some(s) = &self.subtitles {
             s.draw(&mut pass);

@@ -9,7 +9,7 @@ use crate::{
     scene::Scene,
     solids::Solids,
     steer::{Grip, Steer},
-    Result,
+    toolbar, Result,
 };
 use bw2_formats::terrain::Terrain;
 use glam::Vec3;
@@ -244,6 +244,9 @@ impl App {
             }
             let (camera, extras) = show.frame();
             self.extras = extras;
+            if let Some(g) = &self.gpu {
+                self.extras.bar = show.bar(g.config.width as f32 / g.config.height as f32);
+            }
             let holds = show.holds_camera();
             if show.finished() {
                 show.report();
@@ -308,6 +311,8 @@ impl App {
                 water: self.water,
                 solids: &self.solids,
             });
+        } else if self.push() {
+            self.pressed = None;
         } else if let Some(g) = &mut self.gpu {
             self.pressed = Some((Instant::now(), self.cursor));
             let world = self.show.as_mut().map(Show::world);
@@ -318,6 +323,21 @@ impl App {
             }
         }
         self.wake();
+    }
+
+    /// Preme ciò che sta sulla Barra strumenti; vero se il puntatore è sopra di essa.
+    fn push(&mut self) -> bool {
+        let (Some(g), Some(at), Some(show)) = (&self.gpu, self.pointer, &mut self.show) else {
+            return false;
+        };
+        let aspect = g.config.width as f32 / g.config.height as f32;
+        let Some(button) = self.extras.bar.under(toolbar::point(at, aspect)) else {
+            return false;
+        };
+        if let Some(button) = button {
+            show.world().push(button);
+        }
+        true
     }
 
     /// Comincia o smette di girare attorno al punto indicato. Il puntatore intanto resta fermo:
@@ -467,6 +487,18 @@ impl ApplicationHandler for App {
                         if show.lends_hand() {
                             show.world().toggle_leash();
                         }
+                    }
+                    const MENUS: [KeyCode; 6] = [
+                        KeyCode::F1,
+                        KeyCode::F2,
+                        KeyCode::F3,
+                        KeyCode::F4,
+                        KeyCode::F5,
+                        KeyCode::F6,
+                    ];
+                    let menu = MENUS.iter().position(|&k| k == code);
+                    if let (Some(menu), false, Some(show)) = (menu, again, &mut self.show) {
+                        show.world().shortcut(menu);
                     }
                     self.wake();
                 }

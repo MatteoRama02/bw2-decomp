@@ -1,16 +1,28 @@
-//! Le case: piante da trascinare, cantieri, cataste e chi costruisce.
+//! Gli edifici: piante da trascinare, cantieri, cataste e chi costruisce.
 //!
 //! I costi vengono da `GameBalanceBuilding.txt`; tempi e distanze sono scelti a occhio.
 
 use crate::{
-    thing,
-    town::{flat, Labour, Trade, BUILDER, HELPER, WOOD},
+    thing, toolbar,
+    town::{flat, Labour, Trade, BUILDER, HELPER, ORE, WOOD},
     Act, Thing, Vec3, World,
 };
 use bw2_script::vm::Value;
 
-/// Legno per le case da A a E.
-const COST: [f32; 5] = [280.0, 300.0, 320.0, 800.0, 1200.0];
+/// Legno e minerale per le case da A a E, quando le tabelle del gioco non ci sono.
+const COST: [[f32; 2]; 5] = [
+    [280.0, 0.0],
+    [300.0, 0.0],
+    [320.0, 0.0],
+    [800.0, 200.0],
+    [1200.0, 400.0],
+];
+/// Materiali degli edifici, nell'ordine dei costi.
+const MATERIALS: [u32; 2] = [WOOD, ORE];
+/// Meno di così è solo l'avanzo di un conto con i decimali.
+const CRUMBS: f32 = 0.5;
+/// Quanti tipi di edificio esistono.
+pub(crate) const KINDS: u32 = 35;
 /// Posti nelle stesse case: l'undicesimo numero della tabella, che sembra la capienza.
 const BEDS: [usize; 5] = [10, 12, 14, 24, 35];
 /// Chi trova posto anche senza case.
@@ -22,19 +34,20 @@ const ARMFUL: f32 = 80.0;
 const TURN: f32 = 8.0;
 /// Legno al secondo quando costruisce la mano.
 const DIVINE: f32 = 60.0;
-/// Cittadini che vanno a dare una mano a un cantiere.
+/// Cittadini che vanno a dare una mano a un cantiere, e uno in più per ogni tanto materiale.
 const HELPERS: usize = 3;
+const SHARE: f32 = 300.0;
 /// Mestiere di chi costruisce, nella numerazione di `SET_TOWN_JOB_AVAILABILITY`.
 const BUILDER_JOB: u32 = 12;
-/// Fin dove si è su una casa e sul Centro città.
-const HOUSE: f32 = 6.5;
+/// Quanto oltre il bordo di un edificio si è ancora sopra di esso, e fin dove per il Centro città.
+const EDGE: f32 = 2.0;
 const CENTRE: f32 = 8.0;
 /// Raggio dell'influenza del Centro città e di ogni altro edificio.
 const INFLUENCE: (f32, f32) = (100.0, 40.0);
 /// Quanto va trascinata la mano per staccare una pianta.
 const PULL: f32 = 1.5;
-/// Dislivello massimo sotto una casa.
-const SLOPE: f32 = 3.0;
+/// Dislivello massimo sotto un edificio, rispetto al suo raggio.
+const SLOPE: f32 = 0.65;
 /// Cambi di verso, ravvicinati, che svuotano la mano.
 const SHAKES: u32 = 4;
 
@@ -73,6 +86,55 @@ impl Shake {
     }
 }
 
+/// Modello di un edificio di chi gioca, che è sempre a capo dei Greci. Mura, porte e campi si
+/// posano in un altro modo.
+fn model(kind: u32) -> Option<&'static str> {
+    Some(match kind {
+        0 => "m_greekabode_a",
+        1 => "m_greekabode_b",
+        2 => "m_greekabode_c",
+        3 => "m_greekabode_d",
+        4 => "m_greekabode_e",
+        6 => "m_greekaltar",
+        7 => "m_greekstoragepit",
+        8 => "m_greekcreche",
+        // Nessun file si chiama tempio greco, ma questo è uguale alla sua icona.
+        10 => "m_greekshrine",
+        11 => "m_greekinn",
+        13 => "m_creaturepen",
+        15 => "m_greekbarracks_melee",
+        16 => "m_greekbarracks_archer",
+        19 => "m_greekuniversity",
+        20 => "m_greekprison",
+        21 => "m_greeksmelter",
+        22 => "m_greekgranary",
+        23 => "m_generic_lumbermill",
+        24 => "m_greekmarket_pot",
+        25 => "m_greekmarket_statue",
+        26 => "m_greekmarket_flower",
+        27 => "m_greekamphitheatre",
+        28 => "m_greekgraveyard",
+        29 => "m_greekretirement",
+        30 => "m_greekbathhouse",
+        _ => return None,
+    })
+}
+
+/// Vero per ciò che si può costruire dalla barra o dal Centro città.
+pub(crate) fn placeable(kind: u32) -> bool {
+    model(kind).is_some()
+}
+
+/// Metà della larghezza di un edificio, a occhio.
+fn radius(kind: Option<u32>) -> f32 {
+    match kind {
+        Some(0..=4) | None => 4.5,
+        Some(10) => 12.0,
+        Some(27) => 16.0,
+        _ => 8.5,
+    }
+}
+
 fn house(kind: Option<u32>) -> Option<u32> {
     kind.filter(|&k| (k as usize) < COST.len())
 }
@@ -106,29 +168,39 @@ impl World {
         f32::from(u8::from(inside))
     }
 
-    /// Nome del modello di una casa, nello stile del Centro città.
-    fn house_model(&self, kind: u32) -> String {
-        let letter = char::from(b'a' + kind as u8);
-        // Chi gioca è sempre a capo dei Greci.
-        format!("m_greekabode_{letter}")
+    /// Legno e minerale per un edificio.
+    fn cost(&self, kind: Option<u32>) -> [f32; 2] {
+        let Some(kind) = kind else {
+            return COST[0];
+        };
+        let house = COST.get(kind as usize).copied();
+        let known = self.costs.get(&kind).copied();
+        known.or(house).unwrap_or([1000.0, 0.0])
     }
 
     /// Pianta in mostra sul Centro città, quando si può prendere: modello e posizione.
     pub fn blueprint(&self) -> Option<(String, Vec3)> {
         // Altezza del punto `bws_ep_tc_buildings` del modello.
         const TOP: f32 = 3.63;
-        let kind = house(self.menu)?;
+        let model = model(self.menu?)?;
         let [x, y, z] = self.capital()?.1;
-        Some((self.house_model(kind), [x, y + TOP, z]))
+        Some((model.to_owned(), [x, y + TOP, z]))
     }
 
-    /// Che pianta si stacca da qui: quella del Centro città o quella di una casa finita.
+    /// Che pianta si stacca da qui: quella del Centro città o quella di un edificio finito.
     fn source(&self, at: Vec3) -> Option<u32> {
         let (number, centre) = self.capital()?;
-        self.menu?;
         if flat(centre, at) < CENTRE {
-            return house(self.menu);
+            return self.menu.filter(|&k| placeable(k));
         }
+        // Si copia ciò che si sa costruire; durante il tutorial, qualunque casa.
+        let mine = |kind: Option<u32>| {
+            kind.filter(|&k| {
+                let taught = self.menu.is_some() && house(kind).is_some();
+                let known = self.toolbar.builds && self.toolbar.state(k) == toolbar::OWNED;
+                placeable(k) && (taught || known)
+            })
+        };
         let known = self.things.values();
         let known = known
             .filter(|t| t.town == Some(number) && t.property(thing::BUILT).as_f32() >= 1.0)
@@ -139,8 +211,8 @@ impl World {
             .map(|f| (f.position, f.building));
         known
             .chain(wild)
-            .filter_map(|(p, kind)| Some((flat(p, at), house(kind)?)))
-            .filter(|(d, _)| *d < HOUSE)
+            .filter_map(|(p, kind)| Some((flat(p, at), mine(kind)?)))
+            .filter(|(d, kind)| *d < radius(Some(*kind)) + EDGE)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, kind)| kind)
     }
@@ -189,24 +261,25 @@ impl World {
             Some(ground) => ground(at[0] + x, at[2] + z),
             None => at[1],
         };
-        let corners = [(-5.0, -5.0), (5.0, -5.0), (-5.0, 5.0), (5.0, 5.0)];
+        let wide = radius(self.things.get(&plan).and_then(|t| t.building));
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
+        let corners = corners.map(|(x, z): (f32, f32)| (x * wide, z * wide));
         let heights = corners.map(|(x, z)| level(x, z));
         let low = heights.into_iter().fold(f32::MAX, f32::min);
         let high = heights.into_iter().fold(f32::MIN, f32::max);
         // Spazio da lasciare attorno a ciò che c'è già.
         let room = |kind, building: Option<u32>| match kind {
-            thing::TOWN => 19.0,
-            thing::ABODE if house(building).is_some() => 9.0,
-            thing::ABODE => 13.0,
-            thing::FIELD => 11.0,
-            thing::TREE | thing::ROCK => 5.0,
+            thing::TOWN => wide + 14.5,
+            thing::ABODE => wide + radius(building),
+            thing::FIELD => wide + 6.5,
+            thing::TREE | thing::ROCK | thing::ORE_ROCK => wide + 0.5,
             _ => 0.0,
         };
         let free = |kind, building, p| flat(p, at) >= room(kind, building);
         let mut known = self.things.iter().filter(|(&id, t)| id != plan && !t.limbo);
         self.influence(at) > 0.0
             && low > self.water
-            && high - low < SLOPE
+            && high - low < SLOPE * wide
             && known.all(|(_, t)| t.carried || free(t.kind, t.building, t.position))
             && (self.fixtures.iter()).all(|f| free(f.kind, f.building, f.position))
     }
@@ -224,10 +297,10 @@ impl World {
     pub(crate) fn site_near(&self, at: Vec3) -> Option<u32> {
         let sites = self.things.iter().filter(|(_, t)| t.is_site());
         sites
-            .map(|(&id, t)| (flat(t.position, at), id))
-            .filter(|(d, _)| *d < HOUSE)
+            .map(|(&id, t)| (flat(t.position, at), id, radius(t.building) + EDGE))
+            .filter(|(d, _, reach)| d < reach)
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id)| id)
+            .map(|(_, id, _)| id)
     }
 
     /// Catasta di un cantiere.
@@ -236,14 +309,14 @@ impl World {
         self.things.iter().find(|(_, t)| own(t)).map(|(&id, _)| id)
     }
 
-    /// Aggiunge legno alla catasta di un cantiere.
-    pub(crate) fn stack(&mut self, site: u32, wood: f32) {
+    /// Aggiunge legno o minerale alla catasta di un cantiere.
+    pub(crate) fn stack(&mut self, site: u32, resource: u32, amount: f32) {
         let Some(t) = self.things.get(&site) else {
             return;
         };
-        let ([x, y, z], town) = (t.position, t.town);
+        let ([x, y, z], town, wide) = (t.position, t.town, radius(t.building));
         let pile = self.pile_of(site).unwrap_or_else(|| {
-            let (x, z) = (x + HOUSE, z + 2.0);
+            let (x, z) = (x + wide + EDGE, z + 2.0);
             let y = self.ground.as_ref().map_or(y, |g| g(x, z));
             let mut pile = Thing::new(thing::RESOURCE, WOOD, [x, y, z]);
             (pile.serves, pile.town) = (Some(site), town);
@@ -252,43 +325,91 @@ impl World {
             id
         });
         if let Some(p) = self.things.get_mut(&pile) {
-            p.store(WOOD, wood);
+            p.store(resource, amount);
         }
     }
 
-    /// Prende legno da un deposito e restituisce quanto ce n'era.
-    fn draw(&mut self, from: Option<u32>, wood: f32) -> f32 {
+    /// Prende una risorsa da un deposito e restituisce quanta ce n'era.
+    fn draw(&mut self, from: Option<u32>, resource: u32, amount: f32) -> f32 {
         let Some(t) = from.and_then(|id| self.things.get_mut(&id)) else {
             return 0.0;
         };
-        let taken = t.stored(WOOD).min(wood);
-        t.store(WOOD, -taken);
+        let taken = t.stored(resource).min(amount);
+        t.store(resource, -taken);
         taken
     }
 
-    /// Mette in opera del legno; ciò che avanza a casa finita torna nel Magazzino.
-    fn raise(&mut self, site: u32, wood: f32) {
-        let Some(t) = self.things.get_mut(&site).filter(|t| t.is_site()) else {
-            return;
+    /// Quanto manca a un cantiere, da 0 a 1, e quanto costa in tutto.
+    fn needs(&self, site: u32) -> (f32, [f32; 2]) {
+        self.things.get(&site).map_or((0.0, [0.0; 2]), |t| {
+            let left = 1.0 - t.property(thing::BUILT).as_f32();
+            (left, self.cost(t.building))
+        })
+    }
+
+    /// Mette in opera tante unità di materiale, legno e minerale in proporzione, finché ce n'è
+    /// nei depositi dati.
+    fn raise(&mut self, site: u32, amount: f32, from: &[Option<u32>]) {
+        let (left, cost) = self.needs(site);
+        let mut part = (amount / (cost[0] + cost[1]).max(1.0)).min(left);
+        let has = |r| {
+            let all = from.iter().flatten().filter_map(|id| self.things.get(id));
+            all.map(|t| t.stored(r)).sum::<f32>()
         };
-        let cost = COST[house(t.building).unwrap_or(0) as usize];
-        let built = t.property(thing::BUILT).as_f32() + wood / cost;
-        // Le quantità sono decimali: l'ultimo pezzo può mancare di un soffio.
-        let done = built > 0.999;
-        let built = if done { 1.0 } else { built };
-        t.set_property(thing::BUILT, Value::float(built), None);
-        let town = t.town;
-        if !done {
+        for (r, c) in MATERIALS.into_iter().zip(cost).filter(|(_, c)| *c > 0.0) {
+            part = part.min(has(r) / c);
+        }
+        if part <= 0.0 {
             return;
         }
-        if let Some(pile) = self.pile_of(site) {
-            let left = self.draw(Some(pile), f32::MAX);
+        for (r, c) in MATERIALS.into_iter().zip(cost) {
+            let mut due = c * part;
+            for &id in from {
+                due -= self.draw(id, r, due);
+            }
+        }
+        // Le quantità sono decimali: l'ultimo pezzo può mancare di un soffio.
+        let done = left - part < 0.001;
+        let built = if done { 1.0 } else { 1.0 - left + part };
+        let Some(t) = self.things.get_mut(&site) else {
+            return;
+        };
+        t.set_property(thing::BUILT, Value::float(built), None);
+        let town = t.town;
+        // Ciò che avanza torna nel Magazzino.
+        if let Some(pile) = self.pile_of(site).filter(|_| done) {
+            let rest = MATERIALS.map(|r| self.draw(Some(pile), r, f32::MAX));
             self.remove(pile);
             let storage = self.storage_of(town);
             if let Some(s) = storage.and_then(|s| self.things.get_mut(&s)) {
-                s.store(WOOD, left);
+                for (r, amount) in MATERIALS.into_iter().zip(rest) {
+                    s.store(r, amount);
+                }
             }
         }
+    }
+
+    /// Quanto materiale di ogni tipo serve ancora, e quanto ce n'è alla catasta.
+    fn wanted(&self, site: u32) -> impl Iterator<Item = (u32, f32, f32)> {
+        let (left, cost) = self.needs(site);
+        let pile = self.pile_of(site).and_then(|p| self.things.get(&p));
+        let piled = MATERIALS.map(|r| pile.map_or(0.0, |p| p.stored(r)));
+        let all = MATERIALS.into_iter().zip(cost).zip(piled);
+        all.map(move |((r, c), has)| (r, c * left, has))
+            .filter(|(_, need, _)| *need > 0.0)
+    }
+
+    /// Ciò che manca del tutto alla catasta e non lascia lavorare.
+    fn lacking(&self, site: u32) -> Option<u32> {
+        let mut all = self.wanted(site);
+        all.find(|(_, _, has)| *has < CRUMBS).map(|(r, ..)| r)
+    }
+
+    /// Ciò che conviene portare a un cantiere: quello di cui la catasta è più povera.
+    fn load_for(&self, site: u32) -> Option<u32> {
+        let short = self.wanted(site).filter(|(_, need, has)| need > has);
+        let poorest = short.min_by(|a, b| (a.2 / a.1).total_cmp(&(b.2 / b.1)));
+        poorest.map(|(r, ..)| r)
     }
 
     /// Quante persone possono abitare in una città.
@@ -303,11 +424,24 @@ impl World {
         CAMP + homes.map(|k| BEDS[k as usize]).sum::<usize>()
     }
 
-    fn missing_wood(&self, site: u32) -> f32 {
-        self.things.get(&site).map_or(0.0, |t| {
-            let cost = COST[house(t.building).unwrap_or(0) as usize];
-            cost * (1.0 - t.property(thing::BUILT).as_f32())
-        })
+    /// Mette in mano la pianta di un edificio.
+    pub(crate) fn draw_plan(&mut self, kind: u32) {
+        let Some(model) = model(kind).filter(|_| self.hand.held.is_none()) else {
+            return;
+        };
+        let at = self.hand.position;
+        let mut plan = Thing::new(thing::ABODE, kind, at);
+        plan.mesh = Some(model.to_owned());
+        plan.building = Some(kind);
+        plan.carried = true;
+        let id = self.new_id().bits;
+        self.things.insert(id, plan);
+        self.hand.pull = None;
+        (self.hand.plan, self.hand.held) = (Some(id), Some(id));
+        self.hand.shake = Shake {
+            at,
+            ..Shake::default()
+        };
     }
 
     /// Piante in mano, Costruzione divina e cittadini che accorrono ai cantieri.
@@ -315,19 +449,7 @@ impl World {
         let at = self.hand.position;
         if let Some(pull) = &self.hand.pull {
             if flat(pull.from, at) > PULL {
-                let kind = pull.kind;
-                let mut plan = Thing::new(thing::ABODE, kind, at);
-                plan.mesh = Some(self.house_model(kind));
-                plan.building = Some(kind);
-                plan.carried = true;
-                let id = self.new_id().bits;
-                self.things.insert(id, plan);
-                self.hand.pull = None;
-                self.hand.plan = Some(id);
-                self.hand.shake = Shake {
-                    at,
-                    ..Shake::default()
-                };
+                self.draw_plan(pull.kind);
             }
         }
         if let Some(plan) = self.hand.plan {
@@ -341,17 +463,9 @@ impl World {
             }
         }
         if let Some(site) = self.hand.raising {
-            let wood = (DIVINE * dt).min(self.missing_wood(site));
-            let pile = self.pile_of(site);
-            let mut used = self.draw(pile, wood);
-            if used < wood {
-                let town = self.things.get(&site).and_then(|t| t.town);
-                let storage = self.storage_of(town);
-                used += self.draw(storage, wood - used);
-            }
-            if used > 0.0 {
-                self.raise(site, used);
-            }
+            let town = self.things.get(&site).and_then(|t| t.town);
+            let from = [self.pile_of(site), self.storage_of(town)];
+            self.raise(site, DIVINE * dt, &from);
         }
         self.call_helpers();
     }
@@ -359,7 +473,7 @@ impl World {
     fn call_helpers(&mut self) {
         let sites = self.things.iter().filter(|(_, t)| t.is_site());
         let sites: Vec<_> = sites.map(|(&id, t)| (id, t.town, t.position)).collect();
-        for (_, town, place) in sites {
+        for (site, town, place) in sites {
             if town.is_none_or(|n| self.jobs_off.contains(&(n, BUILDER_JOB))) {
                 continue;
             }
@@ -367,6 +481,8 @@ impl World {
                 (t.trade.as_ref()).is_some_and(|j| j.kind == HELPER && j.place == place)
             };
             let busy = self.things.values().filter(here).count();
+            let cost = self.needs(site).1;
+            let wanted = HELPERS.max(((cost[0] + cost[1]) / SHARE) as usize);
             let idle = self.things.iter().filter(|(_, t)| {
                 t.kind == thing::VILLAGER
                     && t.town == town
@@ -375,7 +491,7 @@ impl World {
             });
             let mut idle: Vec<_> = idle.map(|(&id, t)| (flat(t.position, place), id)).collect();
             idle.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, id) in idle.into_iter().take(HELPERS.saturating_sub(busy)) {
+            for (_, id) in idle.into_iter().take(wanted.saturating_sub(busy)) {
                 if let Some(t) = self.things.get_mut(&id) {
                     t.trade = Some(Trade {
                         kind: HELPER,
@@ -411,15 +527,11 @@ impl World {
         if let Some(t) = self.things.get_mut(&id).and_then(|t| t.trade.as_mut()) {
             t.place = place;
         }
-        let pile = self.pile_of(site);
-        let ready = pile.is_some_and(|p| self.things[&p].stored(WOOD) > 0.0);
         match trade.labour {
             Some(Labour::Working(end)) if self.clock < end => return trade.labour,
             Some(Labour::Working(_)) => {
-                let wood = self.draw(pile, PIECE.min(self.missing_wood(site)));
-                if wood > 0.0 {
-                    self.raise(site, wood);
-                }
+                let pile = self.pile_of(site);
+                self.raise(site, PIECE, &[pile]);
             }
             Some(Labour::Going) => {
                 self.perform(id, "a_p_hammering", "m_generichammer");
@@ -429,20 +541,25 @@ impl World {
                 return Some(Labour::Working(self.clock + TURN));
             }
             Some(Labour::Fetching) => {
-                let storage = self.storage_of(town);
-                let load = self.draw(storage, ARMFUL);
-                if load <= 0.0 {
-                    // Aspetta davanti al Magazzino che arrivi altro legno.
-                    return trade.labour;
+                if let Some(resource) = self.load_for(site) {
+                    let storage = self.storage_of(town);
+                    let load = self.draw(storage, resource, ARMFUL);
+                    if load <= 0.0 {
+                        // Aspetta davanti al Magazzino che ne arrivi altro.
+                        return trade.labour;
+                    }
+                    let to = self.beside(site);
+                    self.send(id, to);
+                    return Some(Labour::Carrying(resource, load));
                 }
-                let to = self.beside(site);
-                self.send(id, to);
-                return Some(Labour::Carrying(load));
             }
-            Some(Labour::Carrying(load)) => self.stack(site, load),
+            Some(Labour::Carrying(resource, load)) => self.stack(site, resource, load),
             None => {}
         }
-        if ready || matches!(trade.labour, Some(Labour::Carrying(_))) {
+        if self.site_done(site) {
+            return None;
+        }
+        if self.lacking(site).is_none() {
             let to = self.beside(site);
             self.send(id, to);
             return Some(Labour::Going);
@@ -454,12 +571,17 @@ impl World {
         Some(Labour::Fetching)
     }
 
+    fn site_done(&self, site: u32) -> bool {
+        self.things.get(&site).is_none_or(|t| !t.is_site())
+    }
+
     /// Un punto attorno a un cantiere.
     fn beside(&mut self, site: u32) -> Vec3 {
         let turn = self.random(0.0, 359.0).to_radians();
         let mut at = self.things[&site].position;
-        at[0] += turn.cos() * 5.5;
-        at[2] += turn.sin() * 5.5;
+        let wide = radius(self.things[&site].building) + 1.0;
+        at[0] += turn.cos() * wide;
+        at[2] += turn.sin() * wide;
         at
     }
 
@@ -514,12 +636,12 @@ impl World {
 }
 
 impl Thing {
-    /// Casa posata e non ancora finita.
+    /// Edificio posato e non ancora finito.
     pub(crate) fn is_site(&self) -> bool {
         self.kind == thing::ABODE
             && !self.limbo
             && self.town.is_some()
-            && house(self.building).is_some()
+            && self.building.is_some_and(placeable)
             && self.property(thing::BUILT).as_f32() < 1.0
     }
 }

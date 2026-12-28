@@ -2,6 +2,7 @@
 
 pub mod anim;
 pub mod archive;
+pub mod balance;
 pub mod container;
 pub mod creature;
 pub mod demo;

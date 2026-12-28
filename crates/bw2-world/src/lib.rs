@@ -15,6 +15,7 @@ mod sound;
 mod steer;
 mod tame;
 mod thing;
+pub mod toolbar;
 mod town;
 
 pub use advisor::{Act as AdvisorAct, Advisor, Advisors, Aim};
@@ -85,6 +86,9 @@ pub struct World {
     pub hand: Hand,
     /// Città di chi gioca.
     pub player_town: Option<u32>,
+    /// Legno e minerale di ogni edificio, dalle tabelle del gioco.
+    pub costs: HashMap<u32, [f32; 2]>,
+    pub toolbar: toolbar::Toolbar,
     /// Unico edificio che gli script lasciano prendere dal Centro città.
     pub(crate) menu: Option<u32>,
     /// Lavori che gli script hanno vietato, per città.
@@ -154,6 +158,8 @@ impl World {
             icons: BTreeMap::new(),
             hand: Hand::default(),
             player_town: None,
+            costs: HashMap::new(),
+            toolbar: Default::default(),
             menu: None,
             jobs_off: Default::default(),
             steering: Steering::default(),
@@ -711,8 +717,7 @@ impl Host for World {
             "SET_BUILD_MENU_OVERRIDE" => {
                 let (on, kind, set) = (s.pop().bits, s.pop().bits, s.pop().bits);
                 self.menu = (on != 0 && set != 0).then_some(kind);
-                // Nel menu ci sono solo le case.
-                if on != 0 && kind > 4 {
+                if on != 0 && !building::placeable(kind) {
                     *self.missing.entry(id).or_default() += 1;
                 }
             }
@@ -1229,6 +1234,46 @@ impl Host for World {
                 let current = number(s);
                 self.objectives.progress(s.pop().bits, current);
                 s.pop();
+            }
+            "ENABLE_DISABLE_TOOLBAR" => self.toolbar.present = s.pop().bits != 0,
+            "SET_CAN_USE_BUILDING_TOOL" => self.toolbar.builds = s.pop().bits != 0,
+            // Con 0 la barra resta com'è finché lo script parla.
+            "SET_TOOLBAR_LOCKED" => self.toolbar.free = s.pop().bits != 0,
+            "SET_TOOLBAR_MENU" => self.toolbar.show_menu(s.pop().bits),
+            "GET_CURRENT_TOOLBAR_MENU" => s.push(Value::float(self.toolbar.menu() as f32)),
+            // 0 chiusa, 2 aperta; 1 è probabilmente il passaggio fra le due, qui immediato.
+            "SET_TOOLBAR_STATE" => self.toolbar.open = s.pop().bits != 0,
+            "GET_TOOLBAR_STATE" => s.push(Value::float(if self.toolbar.open { 2.0 } else { 0.0 })),
+            "SET_DRAW_TOOLBAR_IN_CUTSCENES" => self.toolbar.in_scenes = s.pop().bits != 0,
+            "HIGHLIGHT_MENU_ITEM" => {
+                let item = s.pop().bits;
+                // Le prime 14 voci stanno in sottomenu che qui non ci sono.
+                if item < 14 {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                self.toolbar.point_at(Some(item));
+            }
+            "CLEAR_HIGHLIGHTED_MENU_ITEM" => self.toolbar.point_at(None),
+            "CENTER_TRIBUTE_MENU_ON" => self.toolbar.centre = s.pop().bits,
+            "ENABLE_DISABLE_TRIBUTE_MENU_SCROLL" => self.toolbar.scrolls = s.pop().bits != 0,
+            "GET_LAST_TOOLBAR_BUTTON" => {
+                let last = self.toolbar.last.map_or(-1.0, |(b, _)| b as f32);
+                s.push(Value::float(last));
+            }
+            "GET_TIME_SINCE_LAST_TOOLBAR_BUTTON" => {
+                let since = self.toolbar.last.map_or(f32::MAX, |(_, t)| self.clock - t);
+                s.push(Value::float(since));
+            }
+            "SET_RESEARCH_AVAILABILITY" => {
+                // L'ultimo valore è il giocatore: qui ne conta uno solo.
+                let (player, state, artefact) = (number(s), s.pop().bits, s.pop().bits);
+                if player == 0.0 {
+                    self.toolbar.set_state(artefact, state);
+                }
+            }
+            "GET_RESEARCH_AVAILABILITY" => {
+                let state = self.toolbar.state(s.pop().bits);
+                s.push(Value::float(state as f32));
             }
             "HAS_OBJECTIVE_BEEN_MET" => {
                 let met = self.objectives.met(s.pop().bits);

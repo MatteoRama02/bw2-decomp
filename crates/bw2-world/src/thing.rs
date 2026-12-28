@@ -31,6 +31,7 @@ pub(crate) const RESOURCE: u32 = 16;
 pub(crate) const TOWN: u32 = 9;
 pub(crate) const TREE: u32 = 22;
 pub(crate) const ROCK: u32 = 33;
+pub(crate) const ORE_ROCK: u32 = 34;
 pub(crate) const FIELD: u32 = 35;
 /// Secondi che un albero tagliato impiega a cadere.
 const FALL: f32 = 1.6;
@@ -278,7 +279,7 @@ impl Thing {
         match self.kind {
             VILLAGER | CHILD => Some(Pick::Person),
             ANIMAL => Some(Pick::Animal),
-            MOBILE | ROCK => Some(Pick::Object),
+            MOBILE | ROCK | ORE_ROCK => Some(Pick::Object),
             // Un albero abbattuto resta dov'è.
             TREE if self.fall.is_none() => Some(Pick::Tree),
             _ => None,
@@ -337,8 +338,9 @@ impl Thing {
         *held = (*held + amount).max(0.0);
         if self.kind == RESOURCE || self.kind == MOBILE {
             // Misure scelte a occhio: i due modelli hanno dimensioni molto diverse.
-            let full = if resource == 0 { 40000.0 } else { 600.0 };
-            let scale = (*held / full).cbrt().min(1.5);
+            let full = |r| if r == 0 { 40000.0 } else { 600.0 };
+            let all = self.stock.iter().map(|(&r, held)| held / full(r));
+            let scale = all.sum::<f32>().cbrt().min(1.5);
             self.properties.insert(SCALE, Value::float(scale));
         }
         amount

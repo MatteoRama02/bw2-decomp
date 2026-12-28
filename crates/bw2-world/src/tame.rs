@@ -195,7 +195,7 @@ impl World {
         let far = |f: &crate::Fixture| {
             let reach = match f.kind {
                 thing::FIELD => 8.0,
-                thing::TREE | thing::ROCK if leash => 1.5,
+                thing::TREE | thing::ROCK | thing::ORE_ROCK if leash => 1.5,
                 _ => return None,
             };
             let [x, _, z] = f.position;
@@ -337,7 +337,7 @@ impl World {
             thing::VILLAGER | thing::CHILD | thing::ANIMAL => {
                 self.assign(pet, TAKE, id);
             }
-            thing::ROCK | thing::TREE | thing::ABODE | thing::MOBILE if twice => {
+            thing::ROCK | thing::ORE_ROCK | thing::TREE | thing::ABODE | thing::MOBILE if twice => {
                 if let Some(c) = self.creature_mut(pet) {
                     c.tether = Some(Tether::Thing(id));
                 }

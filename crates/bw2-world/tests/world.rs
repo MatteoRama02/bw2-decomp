@@ -1,5 +1,9 @@
 use bw2_script::vm::{Host, Stack, Value};
-use bw2_world::{progress, AdvisorAct, Aim, ClipInfo, Fixture, Sound, World};
+use bw2_world::{
+    progress,
+    toolbar::{Artefact, Button, FOR_SALE, OWNED, TRIBUTES},
+    AdvisorAct, Aim, ClipInfo, Fixture, Sound, World,
+};
 
 fn call(w: &mut World, id: u32, arguments: &[f32]) -> Stack {
     let mut s = Stack::default();
@@ -506,6 +510,10 @@ fn objectives_nest_and_complete() {
         [(0, 10, true), (1, 11, true)]
     );
     assert_eq!(set("DISABLE_OBJECTIVE", &[zero, int(81)]).len(), 1);
+    // Lo stesso numero serve per il compito dopo, che non è ancora svolto.
+    let again = set("SET_OBJECTIVE", &[zero, int(81), Value::float(1.0), int(0)]);
+    assert_eq!(again, [(0, 10, false), (1, 11, false)]);
+    set("DISABLE_OBJECTIVE", &[zero, int(81)]);
     assert!(set("ENABLE_DISABLE_OBJECTIVE_MENU", &[int(0)]).is_empty());
     set("ENABLE_DISABLE_OBJECTIVE_MENU", &[int(1)]);
     // Un giro di parentele non blocca nulla.
@@ -1594,4 +1602,105 @@ fn a_couple_has_children() {
     // Senza case il posto finisce.
     seconds(&mut w, 3000.0);
     assert_eq!(size(&mut w), 40.0);
+}
+
+/// La città di `capital` con il Tempio in vendita e i suoi costi.
+fn temple(tribute: f32) -> (World, Value, Value) {
+    let (mut w, town, pit) = capital(500.0);
+    w.costs.insert(10, [300.0, 150.0]);
+    let known = |i| Artefact {
+        price: 40000.0,
+        state: if i == 10 { FOR_SALE } else { 3 },
+        group: 1,
+    };
+    w.toolbar.artefacts = (0..20).map(known).collect();
+    named(&mut w, "INCREMENT_REWARD", &[Value::float(tribute)]);
+    named(&mut w, "ENABLE_DISABLE_TOOLBAR", &[Value::int(1)]);
+    (w, town, pit)
+}
+
+#[test]
+fn the_toolbar_opens_and_tells_scripts_what_it_shows() {
+    let (mut w, ..) = temple(0.0);
+    let read = |w: &mut World, name| named(w, name, &[]).pop().as_f32();
+    assert_eq!(read(&mut w, "GET_TOOLBAR_STATE"), 0.0);
+    assert_eq!(read(&mut w, "GET_LAST_TOOLBAR_BUTTON"), -1.0);
+    named(&mut w, "SET_TOOLBAR_LOCKED", &[Value::int(0)]);
+    w.push(Button::Opener);
+    w.shortcut(TRIBUTES);
+    assert_eq!(read(&mut w, "GET_TOOLBAR_STATE"), 0.0, "bloccata");
+    named(&mut w, "SET_TOOLBAR_LOCKED", &[Value::int(1)]);
+    w.push(Button::Opener);
+    assert_eq!(read(&mut w, "GET_TOOLBAR_STATE"), 2.0);
+    w.push(Button::Tab(TRIBUTES));
+    assert_eq!(read(&mut w, "GET_CURRENT_TOOLBAR_MENU"), 4.0);
+    assert_eq!(read(&mut w, "GET_LAST_TOOLBAR_BUTTON"), 3.0);
+    seconds(&mut w, 2.0);
+    assert!(read(&mut w, "GET_TIME_SINCE_LAST_TOOLBAR_BUTTON") > 1.5);
+    named(&mut w, "HIGHLIGHT_MENU_ITEM", &[Value::int(22)]);
+    assert!(w.toolbar.highlighted(Button::Buy));
+    named(&mut w, "CLEAR_HIGHLIGHTED_MENU_ITEM", &[]);
+    assert!(!w.toolbar.highlighted(Button::Buy));
+    // Lo stesso tasto la richiude; nelle scene filmate non si vede.
+    w.shortcut(TRIBUTES);
+    assert_eq!(read(&mut w, "GET_TOOLBAR_STATE"), 0.0);
+    named(&mut w, "SET_WIDESCREEN", &[Value::int(1)]);
+    assert!(!w.toolbar_visible());
+}
+
+#[test]
+fn tributes_buy_only_what_is_for_sale_and_affordable() {
+    let (mut w, ..) = temple(30000.0);
+    let state = |w: &mut World| {
+        let ask = [Value::int(10)];
+        named(w, "GET_RESEARCH_AVAILABILITY", &ask).pop().as_f32()
+    };
+    w.push(Button::Opener);
+    w.push(Button::Tab(TRIBUTES));
+    named(&mut w, "CENTER_TRIBUTE_MENU_ON", &[Value::int(10)]);
+    w.push(Button::Buy);
+    assert_eq!(state(&mut w), 1.0, "costa troppo");
+    named(&mut w, "INCREMENT_REWARD", &[Value::float(20000.0)]);
+    w.push(Button::Back);
+    w.push(Button::Buy);
+    assert_eq!(
+        (w.toolbar.centre, w.tribute),
+        (9, 50000.0),
+        "non in vendita"
+    );
+    w.push(Button::Forward);
+    w.push(Button::Buy);
+    assert_eq!((state(&mut w), w.tribute), (OWNED as f32, 10000.0));
+    w.push(Button::Buy);
+    assert_eq!(w.tribute, 10000.0, "si paga una volta sola");
+    assert_eq!(w.toolbar.plans(), [10]);
+}
+
+#[test]
+fn a_temple_needs_wood_and_ore_rocks() {
+    let (mut w, town, pit) = temple(0.0);
+    let set = [Value::int(10), Value::int(2), Value::float(0.0)];
+    named(&mut w, "SET_RESEARCH_AVAILABILITY", &set);
+    let p = villager(&mut w, 1.0);
+    named(&mut w, "FLOCK_ATTACH", &[p, town, Value::int(0)]);
+    named(&mut w, "RELEASE_FROM_SCRIPT", &[p]);
+    point(&mut w, 0.0, 40.0);
+    w.push(Button::Opener);
+    w.push(Button::Item(10));
+    assert!(w.hand.planning());
+    point(&mut w, 0.0, 40.0);
+    assert!(w.start_building() && !w.hand.planning());
+    let built = |w: &mut World| {
+        let ask = [2, 10].map(Value::int);
+        let ask = [&ask[..], &[town, Value::float(1.0)], &[Value::int(1); 2]].concat();
+        named(w, "GET_NUMBER_TYPES_IN_OBJECT", &ask).pop().as_f32()
+    };
+    seconds(&mut w, 1500.0);
+    assert_eq!(built(&mut w), 0.0, "manca il minerale");
+    let ore = [Value::int(2), Value::float(200.0), pit];
+    named(&mut w, "ADD_RESOURCE", &ore);
+    seconds(&mut w, 4000.0);
+    assert_eq!(built(&mut w), 1.0);
+    let left = [1, 2].map(|r| stored(&mut w, r, pit));
+    assert!((left[0] - 200.0).abs() < 1.0 && (left[1] - 50.0).abs() < 1.0);
 }

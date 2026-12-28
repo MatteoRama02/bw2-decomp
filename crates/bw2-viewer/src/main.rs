@@ -9,6 +9,7 @@ mod hand;
 mod journey;
 mod mesh;
 mod objects;
+mod panel;
 mod play;
 mod render;
 mod scene;
@@ -18,11 +19,12 @@ mod stage;
 mod steer;
 mod subtitle;
 mod texture;
+mod toolbar;
 mod window;
 
 use audio::{Audio, Library};
 use bw2_formats::terrain::Terrain;
-use bw2_world::Baggage;
+use bw2_world::{toolbar::Button, Baggage, Thing};
 use camera::Camera;
 use journey::Island;
 use render::{Extras, Renderer};
@@ -220,14 +222,41 @@ struct Move {
     to: [f32; 2],
     /// Cerca la persona più vicina al punto di partenza.
     seek: bool,
+    /// Lascia ciò che ha preso accanto a una persona dell'altro sesso.
+    meet: bool,
     /// Lascia mentre la mano si muove ancora.
     throw: bool,
     /// Comando della telecamera, invece di prendere qualcosa.
     steer: Option<Gesture>,
     /// Istanti in cui premere e lasciare.
     clicks: Vec<[f32; 2]>,
+    /// Preme un pulsante della Barra strumenti o un tasto funzione.
+    button: Option<Push>,
     /// Punta alla creatura di chi gioca, muovendo la mano a tanti radianti al secondo.
     pet: Option<f32>,
+}
+
+#[derive(Clone, Copy)]
+enum Push {
+    Button(Button),
+    Key(usize),
+}
+
+/// `#barra`, `#compra`, `#avanti`, `#indietro`, `#tab3`, `#voce10` o `#f4`.
+fn push(name: &str) -> Result<Push> {
+    let number = |prefix: &str| name.strip_prefix(prefix)?.parse::<u32>().ok();
+    Ok(Push::Button(match name {
+        "barra" => Button::Opener,
+        "compra" => Button::Buy,
+        "avanti" => Button::Forward,
+        "indietro" => Button::Back,
+        _ => match (number("tab"), number("voce"), number("f")) {
+            (Some(i), ..) => Button::Tab(i as usize),
+            (_, Some(a), _) => Button::Item(a),
+            (.., Some(key @ 1..=6)) => return Ok(Push::Key(key as usize - 1)),
+            _ => return Err(format!("pulsante {name} sconosciuto").into()),
+        },
+    }))
 }
 
 /// Mezzo secondo per arrivare, uno e mezzo per spostarsi, mezzo da fermi.
@@ -248,12 +277,14 @@ struct Gesture {
 }
 
 /// Mosse separate da spazi: `12:968,1508` è un clic, `40:967,1521>940,1540` prende e porta,
+/// `40:~967,1521>~0,0` lascia chi è più vicino accanto a qualcuno dell'altro sesso;
 /// `40:967,1521>>940,1540` prende e lancia, `40:~967,1521>940,1540` prende chi è più vicino.
 /// La telecamera si muove premendo su un punto e trascinando di tanti punti dello schermo:
 /// `40:p967,1521>-300,0/2` sposta il terreno per due secondi, `r` gira attorno, `z` usa la
 /// rotellina per il primo dei due numeri. Con `@` il punto è sullo schermo, da -1 a 1.
 /// `40:d967,1521` è un doppio clic, `40:m` un clic sulla propria creatura e `40:m0.3/2` la
 /// strofina per due secondi a 0,3 radianti al secondo: piano è una carezza, forte uno schiaffo.
+/// `40:#tab3` preme sulla Barra strumenti.
 fn moves(text: &str) -> Result<Vec<Move>> {
     let point = |t: &str| -> Result<[f32; 2]> {
         let (x, z) = t.split_once(',').ok_or("punto senza virgola")?;
@@ -267,11 +298,20 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             from: [0.0; 2],
             to: [0.0; 2],
             seek: false,
+            meet: false,
             throw: false,
             steer: None,
             clicks: vec![TAP],
+            button: None,
             pet: None,
         };
+        if let Some(name) = path.strip_prefix('#') {
+            return Ok(Move {
+                button: Some(push(name)?),
+                clicks: Vec::new(),
+                ..plain
+            });
+        }
         if let Some(rest) = path.strip_prefix('m') {
             let (speed, seconds) = rest.split_once('/').unwrap_or(("0", "0.1"));
             return Ok(Move {
@@ -312,6 +352,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
         Ok(Move {
             from: point(from.trim_start_matches('~'))?,
             seek: from.starts_with('~'),
+            meet: path.contains(">~"),
             to: point(to.trim_start_matches(['>', '~']))?,
             throw,
             clicks: vec![[PRESS, if throw { PRESS + FLICK } else { RELEASE }]],
@@ -341,7 +382,8 @@ fn rehearse(
         solids: &solids,
     };
     let spot = |[x, z]: [f32; 2]| glam::Vec3::new(x, ground.elevation_at(x, z) + 0.5, z);
-    let first = moves.first().ok_or("nessuna mossa")?;
+    let first = moves.iter().find(|m| m.button.is_none());
+    let first = first.ok_or("nessuna mossa sull'isola")?;
     let watch = |m: &Move| {
         let at = spot(m.from);
         let eye = at + glam::Vec3::new(0.0, 30.0, 30.0);
@@ -358,11 +400,13 @@ fn rehearse(
     let mut frame = (free, Extras::default());
     let (mut said, mut listed) = (None, None);
     let mut found = [0.0; 2];
+    let mut partner = None;
     let mut start = [0.0; 2];
     for i in (time.start / DT) as u32..(time.end / DT) as u32 {
         let now = i as f32 * DT;
         let filmed = show.holds_camera();
-        let mut turn = moves.iter().rfind(|m| m.at <= now).unwrap_or(first).clone();
+        let turn = moves.iter().rfind(|m| m.at <= now && m.button.is_none());
+        let mut turn = turn.unwrap_or(first).clone();
         if turn.seek {
             if now < turn.at + PRESS {
                 let far = |p: [f32; 3]| (p[0] - turn.from[0]).hypot(p[2] - turn.from[1]);
@@ -372,6 +416,22 @@ fn rehearse(
                 found = near.map_or(turn.from, |t| [t.position[0], t.position[2]]);
             }
             turn.from = found;
+        }
+        if turn.meet {
+            let world = show.world();
+            let held = world.hand.held.and_then(|id| world.things().get(&id));
+            if let Some(me) = held {
+                let far = |t: &Thing| {
+                    let [x, _, z] = t.position;
+                    (x - turn.from[0]).hypot(z - turn.from[1])
+                };
+                let people = world.things().values().filter(|t| {
+                    t.pickable() == Some(bw2_world::Pick::Person) && t.is_male() != me.is_male()
+                });
+                let near = people.min_by(|a, b| far(a).total_cmp(&far(b)));
+                partner = near.map(|t| [t.position[0], t.position[2]]);
+            }
+            turn.to = partner.unwrap_or(turn.to);
         }
         let pet = turn.pet.and_then(|_| {
             let world = show.world();
@@ -392,6 +452,21 @@ fn rehearse(
             return Ok(Some((now, map)));
         }
         frame = show.frame();
+        frame.1.bar = show.bar(ASPECT);
+        for m in moves.iter().filter(|m| m.at <= now && now < m.at + DT) {
+            match m.button {
+                Some(Push::Key(i)) => show.world().shortcut(i),
+                Some(Push::Button(b)) => {
+                    // Come nella finestra: conta che cosa c'è sotto il puntatore.
+                    let under = frame.1.bar.centre(b).and_then(|at| frame.1.bar.under(at));
+                    println!("{now:6.1}  barra: {b:?} -> {under:?}");
+                    if let Some(Some(b)) = under {
+                        show.world().push(b);
+                    }
+                }
+                None => {}
+            }
+        }
         if frame.1.subtitle != said {
             said.clone_from(&frame.1.subtitle);
             println!("{now:6.1}  \"{}\"", said.as_deref().unwrap_or(""));

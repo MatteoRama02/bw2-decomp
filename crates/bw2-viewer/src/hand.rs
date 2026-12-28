@@ -594,7 +594,13 @@ impl Hand {
                 self.hold_new(grain, w, bounds);
                 return true;
             }
-            if over.is_none() && w.start_building() {
+            // Un edificio sotto la mano non si solleva: ci si costruisce.
+            let lifts = |id| w.things().get(&id).is_some_and(|t| t.pickable().is_some());
+            let bare = match over {
+                Some(Target::Thing(id)) => !lifts(id),
+                _ => over.is_none(),
+            };
+            if bare && w.start_building() {
                 return true;
             }
         }
@@ -606,8 +612,11 @@ impl Hand {
             Some(Target::Stock(s, i)) => {
                 let index = self.uproot(s, i);
                 let l = &mut self.loose[index];
-                if let (Kind::Tree, Some(w), Some(taken)) = (l.kind, world, self.taken.last()) {
-                    l.thing = Some(w.uprooted(taken));
+                // Rocce comuni e oggetti qualunque non servono agli script.
+                if let (Some(w), Some(taken)) = (world, self.taken.last()) {
+                    if l.kind == Kind::Tree || l.model.starts_with("m_orerock") {
+                        l.thing = Some(w.uprooted(taken));
+                    }
                 }
                 index
             }

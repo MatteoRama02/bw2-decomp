@@ -22,6 +22,7 @@ pub const ABODE: u32 = 2;
 pub const FEATURE: u32 = 3;
 pub const OBJECT: u32 = 8;
 pub const ROCK: u32 = 33;
+pub const ORE_ROCK: u32 = 34;
 pub const TREE: u32 = 22;
 pub const FIELD: u32 = 35;
 pub const TOWN: u32 = 9;
@@ -40,19 +41,11 @@ pub struct Site {
     pub objects: Vec<Object>,
 }
 
-/// Lo dicono le variabili in cui gli script mettono ciò che trovano: `L3CreaturePen` e
-/// `TUT_StoragePit`. Per gli altri edifici non c'è una prova altrettanto chiara.
+/// Numero di un edificio, dal nome che ha nelle mappe.
 fn building(name: &str) -> Option<u32> {
-    match name.split_once("_ABODE_")?.1 {
-        "A" => Some(0),
-        "B" => Some(1),
-        "C" => Some(2),
-        "D" => Some(3),
-        "E" => Some(4),
-        "STORAGE_PIT" => Some(7),
-        "CREATURE_PEN" => Some(13),
-        _ => None,
-    }
+    let kind = name.split_once("_ABODE_")?.1;
+    let known = crate::balance::BUILDINGS.iter().position(|&b| b == kind);
+    known.map(|i| i as u32)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -292,16 +285,18 @@ impl Map {
                 "CREATE_NAMED_FEATURE" => map.add_site(FEATURE, 1.0, first),
                 "CREATE_MOBILE_STATIC" => {
                     // Il monolito dell'isola 3 è la roccia a cui si lega la creatura.
-                    const ROCKS: [&str; 5] = [
-                        "m_rock",
-                        "m_boulder",
-                        "m_orerock",
-                        "m_moai",
-                        "m_generic_monolith",
-                    ];
+                    const ROCKS: [&str; 4] =
+                        ["m_rock", "m_boulder", "m_moai", "m_generic_monolith"];
                     let object = map.objects.get(first);
-                    let rock = object.is_some_and(|o| ROCKS.iter().any(|r| o.model.starts_with(r)));
-                    map.add_site(if rock { ROCK } else { OBJECT }, 1.0, first);
+                    let model = object.map_or("", |o| o.model.as_str());
+                    let kind = if model.starts_with("m_orerock") {
+                        ORE_ROCK
+                    } else if ROCKS.iter().any(|r| model.starts_with(r)) {
+                        ROCK
+                    } else {
+                        OBJECT
+                    };
+                    map.add_site(kind, 1.0, first);
                 }
                 _ => {}
             }

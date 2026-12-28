@@ -9,10 +9,12 @@ use crate::{
     render::Extras,
     scene::Scene,
     stage::{self, Stage},
+    toolbar::{self, Bar, Words},
     Result,
 };
 use bw2_formats::text::Line;
 use bw2_script::{native, Program};
+use bw2_world::toolbar::OBJECTIVES;
 use bw2_world::{Baggage, Game, Sound, Take, Thing, World, ACT, MOVE, TURN};
 use std::{collections::HashMap, path::Path};
 
@@ -72,6 +74,8 @@ fn arrow(action: u32, style: u32) -> Option<[f32; 4]> {
 pub struct Show {
     game: Game<'static>,
     lines: Vec<Line>,
+    /// Riga di ogni testo, per nome.
+    names: HashMap<String, usize>,
     theatre: Option<Theatre>,
     stage: Stage,
 }
@@ -122,6 +126,8 @@ impl Show {
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
         world.player_town = scene.player_town;
+        world.toolbar.artefacts.clone_from(&scene.artefacts);
+        world.costs.clone_from(&scene.costs);
         world.water = scene.terrain.water;
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
@@ -157,6 +163,10 @@ impl Show {
         let theatre = theatre.map(|e| Theatre::new(e, Some(scene.ground.clone())));
         Ok(Self {
             game,
+            names: (0..)
+                .zip(&lines)
+                .map(|(i, l)| (l.name.clone(), i))
+                .collect(),
             lines,
             theatre,
             stage: Stage::default(),
@@ -221,9 +231,23 @@ impl Show {
             figures,
             subtitle: self.subtitle(),
             list: self.list(),
+            bar: Bar::default(),
             sprites,
         };
         (camera, extras)
+    }
+
+    /// La Barra strumenti su uno schermo con queste proporzioni.
+    pub fn bar(&self, aspect: f32) -> Bar {
+        let words = Words {
+            lines: &self.lines,
+            names: &self.names,
+        };
+        let goals = || self.goals().unwrap_or_default();
+        let world = &self.game.world;
+        let read = world.toolbar.open && world.toolbar.tab == OBJECTIVES;
+        let goals = if read { goals() } else { Vec::new() };
+        toolbar::lay_out(world, &words, &goals, aspect)
     }
 
     fn subtitle(&self) -> Option<String> {
@@ -241,6 +265,13 @@ impl Show {
         if world.tribute_shown && !world.widescreen {
             rows.push(format!("Tributi: {:.0}", world.tribute));
         }
+        rows.extend(self.goals()?);
+        (!rows.is_empty()).then(|| rows.join("\n"))
+    }
+
+    fn goals(&self) -> Option<Vec<String>> {
+        let world = &self.game.world;
+        let mut rows = Vec::new();
         for e in world.visible_objectives() {
             let mut text = spoken(&self.lines.get(e.line)?.text);
             if let Some(value) = e.value {
@@ -251,7 +282,7 @@ impl Show {
             let mark = if e.done { "[x]" } else { "[  ]" };
             rows.push(format!("{}{mark} {}", "    ".repeat(e.depth), text.trim()));
         }
-        (!rows.is_empty()).then(|| rows.join("\n"))
+        Some(rows)
     }
 
     /// Mouse disegnato accanto alla mano, o sopra un oggetto, quando uno script suggerisce un

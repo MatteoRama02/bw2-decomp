@@ -1,6 +1,7 @@
 use crate::{actors::Studio, ground::Splat, mesh::Mesh, solids::turned, Result};
 use bw2_formats::{
     archive::{Archive, Entry},
+    balance,
     effect::Effects,
     font::Font,
     map::{Map, Object, ABODE},
@@ -8,7 +9,7 @@ use bw2_formats::{
     terrain::Terrain,
     walls,
 };
-use bw2_world::Fixture;
+use bw2_world::{toolbar::Artefact, Fixture};
 use glam::Vec3;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -78,6 +79,11 @@ pub struct Scene {
     pub fixtures: Vec<Fixture>,
     pub player_town: Option<u32>,
     pub effect_files: Option<(Archive<File>, Files)>,
+    /// Disegni della Barra strumenti, per nome.
+    pub interface: HashMap<String, Vec<u8>>,
+    /// Tutto ciò che si compra con i Tributi, e i materiali degli edifici.
+    pub artefacts: Vec<Artefact>,
+    pub costs: HashMap<u32, [f32; 2]>,
     pub ground: Rc<Terrain>,
 }
 
@@ -172,6 +178,9 @@ impl Scene {
             fixtures: Vec::new(),
             player_town: None,
             effect_files: None,
+            interface: HashMap::new(),
+            artefacts: Vec::new(),
+            costs: HashMap::new(),
             ground: terrain.clone(),
         };
         // L'archivio sta due cartelle sopra i terreni, i `.bwe` accanto.
@@ -228,8 +237,27 @@ impl Scene {
             }
             Err(e) => eprintln!("effetti visivi non caricati: {e}"),
         }
+        let mut archive = Archive::open(File::open(data.join("Everything.stuff"))?)?;
+        let index = by_name(&archive);
+        for (name, _) in crate::toolbar::FILES {
+            if let Some(e) = index.get(name) {
+                self.interface.insert(name.to_owned(), archive.read(e)?);
+            }
+        }
         let list =
             |name| read(name).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
+        let artefact = |[price, state, group]: [f32; 3]| Artefact {
+            price,
+            state: state as u32,
+            group: group as u32,
+        };
+        let prices = list("Balance/GameBalanceArtefact.txt");
+        self.artefacts = balance::artefacts(&prices)
+            .into_iter()
+            .map(artefact)
+            .collect();
+        // Chi gioca è sempre a capo dei Greci.
+        self.costs = balance::costs(&list("Balance/GameBalanceBuilding.txt"), "GREEK");
         self.acts = list("advspec1.txt");
         self.moves = list("ctrspec29.txt");
         // Senza dimostrazioni le lezioni si fanno lo stesso.

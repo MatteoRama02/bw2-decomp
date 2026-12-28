@@ -60,6 +60,11 @@ impl Textures {
         Some(group(device, &self.layout, &self.sampler, &view))
     }
 
+    /// Lega una texture già pronta.
+    pub fn group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        group(device, &self.layout, &self.sampler, view)
+    }
+
     pub fn bind_or_missing(
         &self,
         device: &wgpu::Device,
@@ -93,10 +98,13 @@ fn group(
     })
 }
 
-/// `None` se il formato non è fra quelli gestiti (DXT1, DXT3, DXT5).
+/// `None` se il formato non è fra quelli gestiti (DXT1, DXT3, DXT5 e quattro byte per punto).
 pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, dds: &[u8]) -> Option<wgpu::TextureView> {
     let u = |at: usize| Some(u32::from_le_bytes(dds.get(at..at + 4)?.try_into().ok()?));
+    // Senza compressione i riquadri sono di un punto solo.
+    let plain = dds.get(84..88)? == [0; 4] && u(88)? == 32;
     let (format, block) = match dds.get(84..88)? {
+        _ if plain => (wgpu::TextureFormat::Bgra8UnormSrgb, 4),
         b"DXT1" => (wgpu::TextureFormat::Bc1RgbaUnormSrgb, 8),
         b"DXT3" => (wgpu::TextureFormat::Bc2RgbaUnormSrgb, 16),
         b"DXT5" => (wgpu::TextureFormat::Bc3RgbaUnormSrgb, 16),
@@ -108,9 +116,10 @@ pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, dds: &[u8]) -> Option<wg
     if !dds.starts_with(b"DDS ")
         || !valid(width)
         || !valid(height)
-        || !device
-            .features()
-            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        || !plain
+            && !device
+                .features()
+                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
     {
         return None;
     }
@@ -120,10 +129,11 @@ pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, dds: &[u8]) -> Option<wg
         depth_or_array_layers: 1,
     };
     let mips = u(28)?.clamp(1, size.max_mips(wgpu::TextureDimension::D2));
+    let side = if plain { 1 } else { 4 };
     let bytes: usize = (0..mips)
         .map(|m| {
-            (width >> m).max(1).div_ceil(4) as usize
-                * (height >> m).max(1).div_ceil(4) as usize
+            (width >> m).max(1).div_ceil(side) as usize
+                * (height >> m).max(1).div_ceil(side) as usize
                 * block
         })
         .sum();

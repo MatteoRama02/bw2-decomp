@@ -38,7 +38,12 @@ impl Objectives {
 
     pub(crate) fn show(&mut self, id: u32, shown: bool) {
         if shown || self.0.contains_key(&id) {
-            self.0.entry(id).or_default().shown = shown;
+            let o = self.0.entry(id).or_default();
+            // Uno stesso numero serve per più compiti, uno dopo l'altro.
+            if shown && !o.shown {
+                o.current = 0.0;
+            }
+            o.shown = shown;
         }
     }
 

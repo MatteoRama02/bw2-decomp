@@ -12,6 +12,7 @@ pub(crate) const HELPER: u32 = u32::MAX;
 /// Risorse, come le numerano gli script.
 pub(crate) const FOOD: u32 = 0;
 pub(crate) const WOOD: u32 = 1;
+pub(crate) const ORE: u32 = 2;
 /// Magazzino, fra i tipi di edificio.
 const STORAGE: u32 = 7;
 /// Sottotipo del grano in mano: lo riconosce il tutorial dell'isola 3.
@@ -21,6 +22,8 @@ const GRAIN: u32 = 12;
 const HANDFUL: (f32, f32, f32) = (60.0, 150.0, 400.0);
 /// Legno di un albero a grandezza naturale.
 const TREE_WOOD: f32 = 400.0;
+/// Minerale di una roccia mineraria a grandezza naturale.
+const ROCK_ORE: f32 = 500.0;
 /// Quanto porta al Magazzino chi lavora, a ogni viaggio, e quanti secondi ci mette.
 const LOAD: f32 = 25.0;
 const SHIFT: f32 = 10.0;
@@ -41,10 +44,10 @@ pub(crate) enum Labour {
     Going,
     /// Lavora fino a quell'istante.
     Working(f32),
-    /// Va a prendere legno al Magazzino.
+    /// Va a prendere materiali al Magazzino.
     Fetching,
-    /// Porta a destinazione quella quantità.
-    Carrying(f32),
+    /// Porta a destinazione quella risorsa, in quella quantità.
+    Carrying(u32, f32),
 }
 
 /// Il mestiere e il posto in cui è stato assegnato.
@@ -267,9 +270,12 @@ impl World {
         Some(id)
     }
 
-    /// Un albero dell'isola sradicato dalla mano: da ora anche gli script lo vedono.
+    /// Un albero o una roccia mineraria dell'isola presi dalla mano: da ora anche gli script li
+    /// vedono.
     pub fn uprooted(&mut self, (model, [x, y, z, scale, ..]): &Placed) -> u32 {
-        let mut tree = Thing::new(thing::TREE, 0, [*x, *y, *z]);
+        let ore = model.starts_with("m_orerock");
+        let kind = if ore { thing::ORE_ROCK } else { thing::TREE };
+        let mut tree = Thing::new(kind, 0, [*x, *y, *z]);
         tree.mesh = Some(model.clone());
         tree.set_property(thing::SCALE, bw2_script::vm::Value::float(*scale), None);
         let id = self.new_id().bits;
@@ -303,6 +309,7 @@ impl World {
         };
         let load = match t.kind {
             thing::TREE => (WOOD, TREE_WOOD * t.scale()),
+            thing::ORE_ROCK => (ORE, ROCK_ORE * t.scale()),
             _ if t.is_grain() => (FOOD, t.stored(FOOD)),
             thing::VILLAGER if !t.is_dead() => {
                 let kind = self.trade_at(at, id);
@@ -319,9 +326,9 @@ impl World {
             }
             _ => return,
         };
-        let site = self.site_near(at).filter(|_| load.0 == WOOD);
+        let site = self.site_near(at).filter(|_| load.0 != FOOD);
         if let Some(site) = site {
-            self.stack(site, load.1);
+            self.stack(site, load.0, load.1);
             self.remove(id);
         } else if let Some(storage) = self.storage_near(at) {
             if let Some(s) = self.things.get_mut(&storage) {
@@ -393,10 +400,10 @@ impl World {
                     return;
                 };
                 self.send(id, to);
-                Labour::Carrying(LOAD)
+                Labour::Carrying(load, LOAD)
             }
             Some(Labour::Fetching) => return,
-            Some(Labour::Carrying(amount)) => {
+            Some(Labour::Carrying(load, amount)) => {
                 let storage = self.storage_of(town);
                 if let Some(s) = storage.and_then(|s| self.things.get_mut(&s)) {
                     s.store(load, amount);
@@ -423,8 +430,12 @@ impl World {
 
 impl Thing {
     /// Vero per gli uomini; dei personaggi con un nome non si sa.
-    pub(crate) fn is_male(&self) -> bool {
+    pub fn is_male(&self) -> bool {
         self.sub_kind >= 35 || self.sub_kind % 7 != 0
+    }
+
+    pub(crate) fn is_disciple(&self) -> bool {
+        self.trade.as_ref().is_some_and(|j| j.kind != HELPER)
     }
 
     fn is_grain(&self) -> bool {

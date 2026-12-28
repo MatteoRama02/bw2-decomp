@@ -20,7 +20,7 @@ pub enum Place {
 }
 
 /// Testo e schermo per cui un disegno è pronto.
-type Ready = (String, (u32, u32), wgpu::BindGroup);
+type Ready = (String, (u32, u32, f32), wgpu::BindGroup);
 
 pub struct Subtitles {
     font: Font,
@@ -29,7 +29,7 @@ pub struct Subtitles {
 }
 
 /// Rimpicciolisce facendo la media: da bianco e nero a sfumato.
-fn shrink((w, h, pixels): (usize, usize, Vec<u8>), scale: f32) -> (u32, u32, Vec<u8>) {
+pub fn shrink((w, h, pixels): (usize, usize, Vec<u8>), scale: f32) -> (u32, u32, Vec<u8>) {
     let size = |n: usize| ((n as f32 * scale).ceil() as usize).max(1);
     let (width, height) = (size(w), size(h));
     let span = |i: usize, limit: usize| {
@@ -105,6 +105,8 @@ impl Subtitles {
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         place: Place,
         text: Option<&str>,
+        // Parte dello schermo già coperta in basso.
+        cover: f32,
         (w, h): (u32, u32),
     ) {
         let ready = &mut self.ready[place as usize];
@@ -112,7 +114,7 @@ impl Subtitles {
             *ready = None;
             return;
         };
-        if matches!(&*ready, Some((t, size, _)) if t == text && *size == (w, h)) {
+        if matches!(&*ready, Some((t, key, _)) if t == text && *key == (w, h, cover)) {
             return;
         }
         let list = place == Place::List;
@@ -149,7 +151,8 @@ impl Subtitles {
         let (left, bottom) = if list {
             (margin, h as f32 - margin - height as f32)
         } else {
-            ((w.saturating_sub(width) / 2) as f32, margin)
+            let bottom = margin + (h as f32 * cover).round();
+            ((w.saturating_sub(width) / 2) as f32, bottom)
         };
         let (w2, h2) = (2.0 / w as f32, 2.0 / h as f32);
         let rect = [
@@ -178,7 +181,7 @@ impl Subtitles {
                 },
             ],
         });
-        *ready = Some((text.to_owned(), (w, h), bind));
+        *ready = Some((text.to_owned(), (w, h, cover), bind));
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass) {

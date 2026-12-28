@@ -1,4 +1,4 @@
-use crate::{mesh::Mesh, Result};
+use crate::{ground::Splat, mesh::Mesh, Result};
 use bw2_formats::{
     archive::{Archive, Entry},
     map::Map,
@@ -39,10 +39,23 @@ pub struct Batch {
 
 pub struct Scene {
     pub terrain: Mesh,
+    pub splat: Splat,
     pub batches: Vec<Batch>,
     /// File DDS per nome.
     pub textures: HashMap<String, Vec<u8>>,
     pub camera: Option<[f32; 6]>,
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit('\\').next().unwrap_or_default().to_lowercase()
+}
+
+fn by_name(archive: &Archive<File>) -> HashMap<String, Entry> {
+    archive
+        .entries
+        .iter()
+        .map(|e| (file_name(&e.name), e.clone()))
+        .collect()
 }
 
 impl Scene {
@@ -52,24 +65,36 @@ impl Scene {
         let terrain = Terrain::parse(&fs::read(path)?)?;
         let mut scene = Self {
             terrain: Mesh::new(&terrain),
+            splat: Splat::new(&terrain),
             batches: Vec::new(),
             textures: HashMap::new(),
             camera: None,
         };
-        // I `.bwe` stanno accanto ai terreni, l'archivio due cartelle sopra.
-        let text = fs::read(path.with_extension("bwe"));
-        let archive = path
+        // L'archivio sta due cartelle sopra i terreni, i `.bwe` accanto.
+        match path
             .ancestors()
             .nth(3)
-            .map(|d| d.join("Everything.stuff"))
-            .map(File::open);
-        match (text, archive) {
-            (Ok(text), Some(Ok(file))) => {
-                let map = Map::parse(&text.iter().map(|&b| b as char).collect::<String>());
-                scene.camera = map.camera;
-                scene.add_objects(&map, &terrain, Archive::open(file)?)?;
+            .map(|d| File::open(d.join("Everything.stuff")))
+        {
+            Some(Ok(file)) => {
+                let mut archive = Archive::open(file)?;
+                let index = by_name(&archive);
+                for (detail, layer) in scene.splat.details.iter_mut().zip(&terrain.layers) {
+                    match index.get(&file_name(&layer.texture)) {
+                        Some(e) => *detail = Some(archive.read(e)?),
+                        None => eprintln!("texture assente: {}", layer.texture),
+                    }
+                }
+                match fs::read(path.with_extension("bwe")) {
+                    Ok(text) => {
+                        let map = Map::parse(&text.iter().map(|&b| b as char).collect::<String>());
+                        scene.camera = map.camera;
+                        scene.add_objects(&map, &terrain, archive, &index)?;
+                    }
+                    Err(e) => eprintln!("oggetti non caricati: {e}"),
+                }
             }
-            _ => eprintln!("oggetti non caricati: manca il file .bwe o Everything.stuff"),
+            _ => eprintln!("Everything.stuff non trovato: niente texture né oggetti"),
         }
         println!("caricato in {:.0?}", start.elapsed());
         Ok(scene)
@@ -80,21 +105,8 @@ impl Scene {
         map: &Map,
         terrain: &Terrain,
         mut archive: Archive<File>,
+        index: &HashMap<String, Entry>,
     ) -> Result<()> {
-        let index: HashMap<String, Entry> = archive
-            .entries
-            .iter()
-            .map(|e| {
-                (
-                    e.name
-                        .rsplit('\\')
-                        .next()
-                        .unwrap_or_default()
-                        .to_lowercase(),
-                    e.clone(),
-                )
-            })
-            .collect();
         let mut groups: BTreeMap<&str, Vec<[f32; 6]>> = BTreeMap::new();
         for o in &map.objects {
             let (sin, cos) = o.rotation.sin_cos();

@@ -10,7 +10,6 @@ const CHUNK: usize = 64;
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [i8; 4],
-    pub colour: [u8; 4],
 }
 
 pub struct Chunk {
@@ -37,7 +36,6 @@ impl Mesh {
                 let dx = (t.elevation(r, y) - t.elevation(l, y)) / ((r - l) as f32 * t.cell_size);
                 let dz = (t.elevation(x, d) - t.elevation(x, u)) / ((d - u) as f32 * t.cell_size);
                 let n = Vec3::new(-dx, 1.0, -dz).normalize() * 127.0;
-                let [red, green, blue] = t.colour(x, y);
                 vertices.push(Vertex {
                     position: [
                         x as f32 * t.cell_size,
@@ -45,7 +43,6 @@ impl Mesh {
                         y as f32 * t.cell_size,
                     ],
                     normal: [n.x as i8, n.y as i8, n.z as i8, 0],
-                    colour: [red, green, blue, 255],
                 });
             }
         }

@@ -15,7 +15,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
 | Modelli statici `.bwm` | 669 su 679 leggibili |
-| Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, senza edifici né texture di dettaglio sul terreno |
+| Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno; mancano gli edifici |
 | Modelli animati, audio | Da fare |
 | Fisica, regole di gioco, IA della creatura | Da fare |
 
@@ -78,6 +78,8 @@ Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libr
 `Everything.stuff` contiene i file uno dopo l'altro. Gli ultimi 4 byte danno l'offset dell'indice, fatto di record da 268 byte: nome (256), offset, dimensione, data Unix.
 
 I `.ter` sono contenitori `LiOnHeAd`: blocchi con nome (32 byte), dimensione e contenuto. Le quote sono interi a 16 bit su una griglia 1024×1024, con passo 2,5 e fattore 0,03125: sono la metà dei valori scritti nell'intestazione, ma solo così gli oggetti delle mappe poggiano sulla terraferma. Le mappe sono compresse con un RLE in cui due elementi uguali di fila sono seguiti dalla lunghezza totale della sequenza.
+
+Ogni livello ha texture di dettaglio, matrice di proiezione, colore e peso per cella. Il livello 0 è la base, gli altri si sovrappongono secondo il peso.
 
 I `.bwe` sono testo: un comando per riga, per esempio `CREATE_TREE` con posizione, specie, rotazione in radianti e scala. In `CREATE_NAMED_FEATURE` rotazione e scala sono invece in millesimi.
 

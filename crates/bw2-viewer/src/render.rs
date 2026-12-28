@@ -1,5 +1,6 @@
 use crate::{
     camera::Camera,
+    ground::Ground,
     mesh::{Chunk, Vertex},
     objects::Objects,
     scene::Scene,
@@ -15,6 +16,8 @@ pub struct Renderer {
     water: wgpu::RenderPipeline,
     seabed: wgpu::RenderPipeline,
     objects: Objects,
+    ground: wgpu::BindGroup,
+    layer_count: f32,
     globals: wgpu::Buffer,
     bind: wgpu::BindGroup,
     vertices: wgpu::Buffer,
@@ -76,13 +79,15 @@ impl Renderer {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4];
+        let ground = Ground::new(device, queue, &layout, &scene.splat);
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4];
         let vertex = wgpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &attributes,
         };
-        let pipeline = |vs: &str,
+        let pipeline = |pl: &wgpu::PipelineLayout,
+                        vs: &str,
                         fs: &str,
                         buffers: &[wgpu::VertexBufferLayout],
                         topology,
@@ -90,7 +95,7 @@ impl Renderer {
                         write| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vs),
-                layout: Some(&pl),
+                layout: Some(pl),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vs),
@@ -138,7 +143,10 @@ impl Renderer {
         );
         Self {
             objects,
+            ground: ground.bind,
+            layer_count: scene.splat.layer_count() as f32,
             terrain: pipeline(
+                &ground.layout,
                 "terrain_vs",
                 "terrain_fs",
                 &[vertex],
@@ -147,6 +155,7 @@ impl Renderer {
                 true,
             ),
             water: pipeline(
+                &pl,
                 "water_vs",
                 "water_fs",
                 &[],
@@ -155,6 +164,7 @@ impl Renderer {
                 false,
             ),
             seabed: pipeline(
+                &pl,
                 "water_vs",
                 "seabed_fs",
                 &[],
@@ -217,7 +227,7 @@ impl Renderer {
         let matrix = camera.matrix(w as f32 / h as f32);
         let mut data = matrix.to_cols_array().to_vec();
         data.extend(camera.eye.extend(1.0).to_array());
-        data.extend([self.water_level, self.size.x, self.size.z, 0.0]);
+        data.extend([self.water_level, self.size.x, self.size.z, self.layer_count]);
         queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&data));
         let objects = self.objects.prepare(queue, camera.eye, &matrix);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -248,6 +258,7 @@ impl Renderer {
         });
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_pipeline(&self.terrain);
+        pass.set_bind_group(1, &self.ground, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         let mut visible = 0;

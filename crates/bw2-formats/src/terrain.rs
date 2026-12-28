@@ -7,6 +7,8 @@ const MAX_SIDE: usize = 4096;
 #[derive(Debug, Clone)]
 pub struct Layer {
     pub texture: String,
+    /// Coordinate della texture: `u` e `v` come prodotto scalare con (x, y, z, 1).
+    pub projection: [[f32; 4]; 2],
     /// Peso 0..=255 per cella.
     pub weight: Vec<u8>,
     /// Tre byte per cella, in ordine BGR.
@@ -25,6 +27,20 @@ pub struct Terrain {
     pub sea_level: f32,
     pub heights: Vec<u16>,
     pub layers: Vec<Layer>,
+}
+
+/// Prime due colonne della matrice 4x4 (vettori riga) a +128.
+fn projection(header: &[u8]) -> Result<[[f32; 4]; 2], Error> {
+    let mut out = [[0.0; 4]; 2];
+    for (column, values) in out.iter_mut().enumerate() {
+        for (row, v) in values.iter_mut().enumerate() {
+            *v = f32::from_bits(
+                u32_at(header, 128 + (row * 4 + column) * 4)
+                    .ok_or(Error::Truncated("SplatHeader"))?,
+            );
+        }
+    }
+    Ok(out)
 }
 
 impl Terrain {
@@ -57,7 +73,8 @@ impl Terrain {
         while let Ok(header) = get(&format!("SplatHeader{}", layers.len())) {
             let n = layers.len();
             layers.push(Layer {
-                texture: fixed_name(header),
+                texture: fixed_name(header.get(..128).ok_or(Error::Truncated("SplatHeader"))?),
+                projection: projection(header)?,
                 weight: rle::decode(get(&format!("SplatData{n}C"))?, 1, count)?,
                 colour: rle::decode(get(&format!("SplatColour{n}C"))?, 3, count)?,
             });
@@ -90,12 +107,16 @@ impl Terrain {
         row(j) * (1.0 - v) + row(j + 1) * v
     }
 
-    /// Colore RGB della cella: livelli mescolati in ordine secondo il peso.
+    /// Colore RGB della cella: il livello 0 è la base, gli altri si sovrappongono secondo il peso.
     pub fn colour(&self, x: usize, y: usize) -> [u8; 3] {
         let i = y * self.width + x;
         let mut c = [0f32; 3];
-        for l in &self.layers {
-            let w = f32::from(l.weight[i]) / 255.0;
+        for (n, l) in self.layers.iter().enumerate() {
+            let w = if n == 0 {
+                1.0
+            } else {
+                f32::from(l.weight[i]) / 255.0
+            };
             for (k, v) in c.iter_mut().enumerate() {
                 *v += (f32::from(l.colour[i * 3 + 2 - k]) - *v) * w;
             }

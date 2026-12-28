@@ -245,6 +245,7 @@ impl Scene {
                 // `TMGThrow` ha un formato diverso, ma nessuno script la chiede.
                 match bw2_formats::demo::parse(&std::fs::read(&path)?) {
                     Ok(frames) => drop(self.demos.insert(name, frames)),
+                    Err(_) if name == "tmgthrow" => {}
                     Err(e) => eprintln!("{name}: {e}"),
                 }
             }

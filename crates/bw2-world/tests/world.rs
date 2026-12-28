@@ -926,3 +926,16 @@ fn a_demonstration_moves_hand_and_camera_then_ends() {
     w.advance(0.1);
     assert!(done(&mut w));
 }
+
+#[test]
+fn scripts_choose_how_high_a_sound_is() {
+    let mut w = world();
+    let mut pitch = |value| {
+        integers(&mut w, 836, &[0], &[-1.0, -2.0, value]);
+        match w.sounds.queue.pop() {
+            Some(bw2_world::Sound::Effect { pitch, .. }) => pitch,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!((pitch(1.4), pitch(-1.0)), (1.4, 1.0));
+}

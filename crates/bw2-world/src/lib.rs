@@ -453,7 +453,7 @@ impl Host for World {
                 self.sounds.queue.push(Sound::StopMusic { fade });
             }
             "PLAY_STRING_SOUND_EFFECT" | "GAME_PLAY_SAY_SOUND_EFFECT" => {
-                let (_pitch, loops, _volume) = (number(s), number(s), number(s));
+                let (pitch, loops, _volume) = (number(s), number(s), number(s));
                 let distance = if n.name == "GAME_PLAY_SAY_SOUND_EFFECT" {
                     let (at, eye) = (s.pop_vector(), self.eye.value());
                     distance(at, eye)
@@ -462,7 +462,9 @@ impl Host for World {
                 };
                 let name = self.text(s.pop().bits);
                 // -1 ripete senza fine, -2 lascia decidere al suono.
-                self.sounds.effect(name, distance, loops == -1.0);
+                // Un valore negativo lascia l'intonazione com'è.
+                let pitch = if pitch > 0.0 { pitch } else { 1.0 };
+                self.sounds.effect(name, distance, loops == -1.0, pitch);
             }
             "STOP_SOUND_EFFECT" => {
                 let name = self.text(s.pop().bits);

@@ -436,7 +436,7 @@ impl Audio {
                 let name = line.name.to_lowercase();
                 // Alcune battute sono solo scritte.
                 if self.library.names.contains_key(&name) {
-                    self.start(Kind::Speech, name, 1.0, false)?;
+                    self.start(Kind::Speech, name, (1.0, 1.0), false)?;
                 }
             }
             Sound::StopSpeech => lock(&self.mixer).voices.retain(|v| v.kind != Kind::Speech),
@@ -444,9 +444,10 @@ impl Audio {
                 name,
                 distance,
                 looped,
+                pitch,
             } => {
                 let gain = EFFECT_GAIN / (1.0 + (distance / HALF_DISTANCE).powi(2));
-                self.start(Kind::Effect, name, gain, looped)?;
+                self.start(Kind::Effect, name, (gain, pitch), looped)?;
             }
             Sound::StopEffect { name } => lock(&self.mixer)
                 .voices
@@ -459,11 +460,12 @@ impl Audio {
         &mut self,
         kind: Kind,
         name: String,
-        gain: f32,
+        (gain, pitch): (f32, f32),
         looped: bool,
     ) -> std::result::Result<(), (String, String)> {
         match self.library.sound(&name, self.picks) {
-            Ok(clip) => {
+            Ok(mut clip) => {
+                clip.rate = (clip.rate as f32 * pitch.clamp(0.1, 8.0)) as u32;
                 lock(&self.mixer).start(kind, name, clip, gain, looped);
                 Ok(())
             }

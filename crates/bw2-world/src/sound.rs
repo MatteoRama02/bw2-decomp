@@ -23,6 +23,8 @@ pub enum Sound {
         name: String,
         distance: f32,
         looped: bool,
+        /// Velocità di riproduzione: sopra 1 è più acuto.
+        pitch: f32,
     },
     StopEffect {
         name: String,
@@ -82,7 +84,7 @@ impl Sounds {
         self.queue.push(Sound::StopSpeech);
     }
 
-    pub(crate) fn effect(&mut self, name: String, distance: f32, looped: bool) {
+    pub(crate) fn effect(&mut self, name: String, distance: f32, looped: bool, pitch: f32) {
         let length = if looped {
             f32::INFINITY
         } else {
@@ -93,6 +95,7 @@ impl Sounds {
             name,
             distance,
             looped,
+            pitch,
         });
     }
 

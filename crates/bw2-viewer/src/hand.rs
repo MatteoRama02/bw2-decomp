@@ -24,10 +24,12 @@ const SIZE: f32 = 0.000_32;
 /// Durata delle pose di presa: non sono movimenti, vanno dalla mano aperta al pugno.
 const GRASP: f32 = 0.33;
 /// Raggio dell'oggetto più grande che la mano può circondare, nelle misure del modello.
-const SPAN: f32 = 260.0;
+const SPAN: f32 = 170.0;
 
 /// Un colpo più lento di così non sposta ciò che è fermo.
 const KNOCK: f32 = 5.0;
+/// A che altezza si impugna un albero, da terra alla cima.
+const HOLD: f32 = 0.2;
 /// Raggio del tronco rispetto alla chioma.
 const TRUNK: f32 = 0.12;
 /// Urto che comincia a ferire una persona, e quanto più forte è quello mortale.
@@ -42,7 +44,34 @@ const PERSON: (Vec3, Vec3) = (Vec3::new(-0.35, 0.0, -0.35), Vec3::new(0.35, 1.8,
 struct Stock {
     model: String,
     bounds: (Vec3, Vec3),
+    trunk: Option<(Vec3, f32)>,
     placed: Vec<[f32; 6]>,
+}
+
+/// Dove si impugna un albero, nel modello, e quanto è spesso lì. Il tronco può essere storto e
+/// la chioma sbilanciata: il centro dell'ingombro non basta.
+fn trunk(
+    triangles: impl Iterator<Item = [Vec3; 3]>,
+    (lo, hi): (Vec3, Vec3),
+) -> Option<(Vec3, f32)> {
+    let y = lo.y + (hi.y - lo.y) * HOLD;
+    let mut cut = Vec::new();
+    for [a, b, c] in triangles {
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            if (p.y < y) != (q.y < y) {
+                cut.push(p.lerp(q, (y - p.y) / (q.y - p.y)));
+            }
+        }
+    }
+    // Il valore centrale non si fa spostare dalle foglie che arrivano fin lì.
+    let middle = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied()
+    };
+    let x = middle(cut.iter().map(|p| p.x).collect())?;
+    let z = middle(cut.iter().map(|p| p.z).collect())?;
+    let at = Vec3::new(x, y, z);
+    Some((at, middle(cut.iter().map(|p| p.distance(at)).collect())?))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +91,8 @@ struct Loose {
     scale: f32,
     /// Centro del modello, a scala 1.
     centre: Vec3,
+    /// Punto in cui si impugna rispetto al centro, e raggio, a scala 1.
+    trunk: Option<(Vec3, f32)>,
     body: Body,
     /// Animazione d'atterraggio e secondi già trascorsi.
     landing: Option<(&'static str, f32, f32)>,
@@ -137,23 +168,22 @@ pub fn exchange(hand: &mut Hand, world: Option<&mut World>, renderer: &mut Rende
 }
 
 /// Punto fra le dita in ogni gesto, nel modello: le dita vanno verso y, il palmo guarda verso z.
-/// `open` dice quanto è aperta la presa.
+/// Viene dalla posizione delle dita in quell'animazione. `open` dice quanto è aperta la presa.
 fn grip(clip: &str, open: f32) -> Vec3 {
     let between = |closed: Vec3, wide: Vec3| closed.lerp(wide, open);
     match clip {
-        "standard_can_pickup" => Vec3::new(-190.0, -200.0, 60.0),
-        "standard_point" => Vec3::new(50.0, 360.0, 120.0),
-        "standard_hold_above" => {
-            between(Vec3::new(-190.0, -90.0, 170.0), Vec3::new(-80.0, 0.0, 20.0))
+        "standard_can_pickup" => Vec3::new(-30.0, -200.0, -90.0),
+        "standard_point" => Vec3::new(70.0, 540.0, 0.0),
+        "standard_hold_above" => between(Vec3::new(10.0, 0.0, 40.0), Vec3::new(20.0, 0.0, 20.0)),
+        "standard_hold_side" => {
+            between(Vec3::new(5.0, 5.0, -70.0), Vec3::new(-40.0, -20.0, -150.0))
         }
-        "standard_hold_side" => between(
-            Vec3::new(-250.0, -60.0, -90.0),
-            Vec3::new(-150.0, 40.0, 50.0),
-        ),
-        "standard_drop" => Vec3::new(100.0, 50.0, 150.0),
-        "standard_plant" => Vec3::new(-280.0, -30.0, -80.0),
-        "individual_post_throw" => Vec3::new(-150.0, 210.0, 30.0),
-        _ => Vec3::new(74.0, -130.0, 25.0),
+        "standard_drop" => Vec3::new(120.0, 50.0, 230.0),
+        "standard_plant" => Vec3::new(35.0, 10.0, -130.0),
+        "individual_post_throw" => Vec3::new(-20.0, 150.0, -120.0),
+        "camera_grip" => Vec3::new(-30.0, -180.0, 20.0),
+        "camera_rotate" => Vec3::ZERO,
+        _ => Vec3::new(-40.0, -150.0, 50.0),
     }
 }
 
@@ -207,8 +237,18 @@ impl Hand {
             let bounds = used
                 .map(|&i| Vec3::from(b.vertices[usize::from(i)].position))
                 .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
+            let corner = |i: &u16| Vec3::from(b.vertices[usize::from(*i)].position);
+            let triangles = b.parts.iter().flat_map(|p| {
+                let part = &b.indices[p.indices.start as usize..p.indices.end as usize];
+                part.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| t.each_ref().map(corner))
+            });
+            let tree = kind(&b.model) == Some(Kind::Tree);
             Stock {
                 model: b.model.clone(),
+                trunk: tree.then(|| trunk(triangles, bounds)).flatten(),
                 bounds,
                 placed: b.instances.clone(),
             }
@@ -285,6 +325,9 @@ impl Hand {
             model: stock.model.clone(),
             scale: instance[3],
             centre: (stock.bounds.0 + stock.bounds.1) / 2.0,
+            trunk: stock
+                .trunk
+                .map(|(at, radius)| (at - (stock.bounds.0 + stock.bounds.1) / 2.0, radius)),
             body: Body {
                 floats: kind == Kind::Tree || stock.model.contains("_barrel"),
                 ..Body::new(position, rotation, half)
@@ -311,6 +354,7 @@ impl Hand {
             model: f.model.clone(),
             scale: f.scale,
             centre: (lo + hi) / 2.0,
+            trunk: None,
             body: Body {
                 upright: matches!(kind, Kind::Person | Kind::Animal),
                 ..Body::new(position, rotation, half)
@@ -628,8 +672,8 @@ impl Hand {
         let mut open = 0.0;
         if let Some(l) = self.held.map(|i| &self.loose[i]) {
             let half = l.body.half;
-            let trunk = if l.kind == Kind::Tree { TRUNK } else { 1.0 };
-            open = (half.x.max(half.z) * trunk / (f.scale * SPAN)).clamp(0.0, 1.0);
+            let radius = l.trunk.map_or(half.x.max(half.z), |t| t.1 * l.scale);
+            open = (radius / (f.scale * SPAN)).clamp(0.0, 1.0);
             time = (1.0 - open) * GRASP;
         }
         self.grip += (grip(clip, open) - self.grip) * (1.0 - (-20.0 * dt).exp());
@@ -679,7 +723,10 @@ impl Hand {
             } else {
                 l.body.half.y
             };
-            let to = self.point + Vec3::Y * (reach + LIFT);
+            // Sotto il puntatore va il punto in cui si impugna, non il centro della chioma.
+            let hold = l.trunk.map(|t| l.body.rotation * t.0 * l.scale);
+            let aside = hold.map_or(Vec3::ZERO, |h| Vec3::new(h.x, 0.0, h.z));
+            let to = self.point - aside + Vec3::Y * (reach + LIFT);
             l.body.position += (to - l.body.position) * (1.0 - (-14.0 * dt).exp());
             // Gli alberi si tengono per il tronco, il resto dall'alto.
             let grip = match l.kind {
@@ -687,7 +734,7 @@ impl Hand {
                 Kind::Rock => 1.0,
                 _ => 0.8,
             };
-            at = l.body.position + Vec3::Y * l.body.half.y * grip;
+            at = l.body.position + hold.unwrap_or(Vec3::Y * l.body.half.y * grip);
         }
         let scale = eye.distance(at) * SIZE;
         // Dita in avanti e palmo in giù.
@@ -876,6 +923,7 @@ mod tests {
         };
         let mut hand = Hand::new(&[]);
         hand.stock.push(Stock {
+            trunk: None,
             model: model.into(),
             bounds: (Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, half * 2.0, 1.0)),
             placed: vec![
@@ -898,6 +946,23 @@ mod tests {
             on_land(|l| hand.advance(1.0 / 60.0, ray(to), l, &mut figures, None, NONE));
         }
         figures
+    }
+
+    #[test]
+    fn a_tree_is_held_by_its_trunk_even_when_it_leans() {
+        // Tronco storto largo 0,4, che a un quinto dell'altezza sta a x = 1, più qualche foglia.
+        let quad = |a: Vec3, b: Vec3, w: Vec3| [[a - w, a + w, b + w], [a - w, b + w, b - w]];
+        let (foot, top) = (Vec3::ZERO, Vec3::new(5.0, 10.0, 0.0));
+        let mut triangles = Vec::new();
+        for _ in 0..3 {
+            triangles.extend(quad(foot, top, Vec3::X * 0.2));
+        }
+        triangles.extend(quad(top, Vec3::new(9.0, 1.0, 0.0), Vec3::Z));
+        let bounds = (Vec3::new(-4.0, 0.0, -1.0), Vec3::new(9.0, 10.0, 1.0));
+        let (at, radius) = trunk(triangles.into_iter(), bounds).unwrap();
+        assert!((at.x - 1.0).abs() < 0.25 && at.y == 2.0, "{at}");
+        assert!(radius < 0.5, "{radius}");
+        assert!(trunk(std::iter::empty(), bounds).is_none());
     }
 
     #[test]
@@ -1017,6 +1082,7 @@ mod tests {
             let mut body = Body::new(start, Quat::IDENTITY, Vec3::splat(size));
             body.throw(Vec3::new(25.0, 2.0, 0.0));
             hand.loose.push(Loose {
+                trunk: None,
                 kind: Kind::Rock,
                 thing: None,
                 model: "m_rock_test".into(),

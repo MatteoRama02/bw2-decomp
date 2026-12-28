@@ -3,6 +3,7 @@
 pub mod anim;
 pub mod archive;
 pub mod container;
+pub mod font;
 pub mod map;
 pub mod model;
 pub mod names;

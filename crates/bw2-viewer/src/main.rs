@@ -8,6 +8,7 @@ mod objects;
 mod play;
 mod render;
 mod scene;
+mod subtitle;
 mod texture;
 mod window;
 

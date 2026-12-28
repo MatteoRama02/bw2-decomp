@@ -36,7 +36,10 @@ pub struct Sounds {
     pub lines: Vec<f32>,
     /// Durata dei suoni, per nome in minuscolo.
     pub lengths: HashMap<String, f32>,
+    /// Istanti notevoli delle musiche, in secondi, per nome della musica e poi dell'istante.
+    pub cues: HashMap<String, HashMap<String, f32>>,
     waiting: VecDeque<usize>,
+    current: Option<usize>,
     left: f32,
     effects: HashMap<String, f32>,
 }
@@ -50,11 +53,22 @@ impl Sounds {
     /// Le battute non si sovrappongono: ognuna aspetta la precedente.
     fn next_line(&mut self) {
         if self.left <= 0.0 {
-            if let Some(line) = self.waiting.pop_front() {
+            self.current = self.waiting.pop_front();
+            if let Some(line) = self.current {
                 self.left = self.lines.get(line).copied().unwrap_or(LINE_SECONDS);
                 self.queue.push(Sound::Speech { line });
             }
         }
+    }
+
+    /// Battuta che si sta sentendo.
+    pub fn line(&self) -> Option<usize> {
+        self.current
+    }
+
+    pub(crate) fn cue(&self, music: &str, name: &str) -> f32 {
+        let cue = self.cues.get(music.trim()).and_then(|m| m.get(name));
+        cue.copied().unwrap_or(0.0)
     }
 
     pub(crate) fn speaking(&self) -> bool {
@@ -63,6 +77,7 @@ impl Sounds {
 
     pub(crate) fn hush(&mut self) {
         self.waiting.clear();
+        self.current = None;
         self.left = 0.0;
         self.queue.push(Sound::StopSpeech);
     }

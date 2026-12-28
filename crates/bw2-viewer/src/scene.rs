@@ -1,6 +1,7 @@
 use crate::{actors::Studio, ground::Splat, mesh::Mesh, Result};
 use bw2_formats::{
     archive::{Archive, Entry},
+    font::Font,
     map::Map,
     model::{self, Model, Vertex},
     terrain::Terrain,
@@ -60,6 +61,8 @@ pub struct Scene {
     pub camera: Option<[f32; 6]>,
     /// Presente solo quando c'è una scena da guardare.
     pub studio: Option<Studio>,
+    /// Carattere dei sottotitoli.
+    pub font: Option<Font>,
     pub ground: Rc<Terrain>,
 }
 
@@ -139,6 +142,7 @@ impl Scene {
             textures: HashMap::new(),
             camera: None,
             studio: None,
+            font: None,
             ground: terrain.clone(),
         };
         // L'archivio sta due cartelle sopra i terreni, i `.bwe` accanto.
@@ -185,6 +189,12 @@ impl Scene {
             .nth(3)
             .ok_or("cartella dei dati assente")?;
         self.studio = Some(Studio::load(data)?);
+        let read = |name| std::fs::read(data.join(name));
+        self.font = match (read("f1.met"), read("f1.fnt")) {
+            (Ok(metrics), Ok(drawings)) => Some(Font::parse(&metrics, &drawings)?),
+            // Senza il carattere restano voci e testo nel terminale.
+            _ => None,
+        };
         Ok(self)
     }
 

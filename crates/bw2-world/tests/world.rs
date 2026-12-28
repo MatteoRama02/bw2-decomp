@@ -287,3 +287,117 @@ fn spoken_lines_wait_for_each_other_and_last_as_long_as_the_voice() {
     w.advance(2.1);
     assert!(read(&mut w));
 }
+
+/// Chiama una funzione per nome.
+fn named(w: &mut World, name: &str, arguments: &[Value]) -> Stack {
+    let id = (0..2000).find(|&i| bw2_script::native(i).is_some_and(|n| n.name == name));
+    let mut s = Stack::default();
+    arguments.iter().for_each(|&a| s.push(a));
+    w.call(id.unwrap(), &mut s);
+    s
+}
+fn floats(values: &[f32]) -> Vec<Value> {
+    values.iter().map(|&v| Value::float(v)).collect()
+}
+fn person(w: &mut World, at: [f32; 3]) -> Value {
+    let mut arguments = vec![Value::int(4), Value::int(0)];
+    arguments.extend(floats(&at));
+    named(w, "CREATE", &arguments).pop()
+}
+fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3)
+}
+
+#[test]
+fn relative_positions_turn_with_the_thing() {
+    let mut w = world();
+    let me = person(&mut w, [10.0, 5.0, 10.0]);
+    let ahead = |w: &mut World| {
+        let mut arguments = vec![me];
+        arguments.extend(floats(&[0.0, 1.0, -2.0]));
+        named(w, "GET_WORLD_POSITION", &arguments).pop_vector()
+    };
+    assert!(near(ahead(&mut w), [10.0, 6.0, 8.0]));
+    let mut turn = vec![me];
+    turn.extend(floats(&[20.0, 5.0, 10.0]));
+    named(&mut w, "SET_FOCUS", &turn);
+    assert!(near(ahead(&mut w), [12.0, 6.0, 10.0]));
+    let focus = named(&mut w, "GET_FOCUS_POSITION", &[me]).pop_vector();
+    assert!(near(focus, [11.0, 5.0, 10.0]));
+
+    let mut target = |angle| {
+        let from_to = floats(&[0.0, 0.0, 0.0, 9.0, 0.0, 0.0, 2.0, angle]);
+        named(&mut w, "GET_TARGET_RELATIVE_POS", &from_to).pop_vector()
+    };
+    assert!(near(target(0.0), [2.0, 0.0, 0.0]));
+    assert!(near(target(180.0), [-2.0, 0.0, 0.0]));
+}
+
+#[test]
+fn geometry_questions() {
+    let mut w = world();
+    w.water = 3.0;
+    let mut ask = |name: &str, arguments: &[f32]| named(&mut w, name, &floats(arguments)).pop();
+    let line = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let same = [&[0.0, 0.0, 5.0, 3.0, 9.0, 1.0][..], &line].concat();
+    let split = [&[0.0, 0.0, 5.0, 3.0, 9.0, -1.0][..], &line].concat();
+    let name = "IS_POSITIONS_ON_THE_SAME_SIDE_OF_THE_LINE";
+    assert_eq!(ask(name, &same), Value::bool(true));
+    assert_eq!(ask(name, &split), Value::bool(false));
+    let under = "POSSITION_UNDER_WATER";
+    assert_eq!(ask(under, &[0.0, 2.0, 0.0]), Value::bool(true));
+    assert_eq!(ask(under, &[0.0, 4.0, 0.0]), Value::bool(false));
+    let seen = "POS_FIELD_OF_VIEW";
+    assert_eq!(ask(seen, &[0.5, 0.0, 8.0]), Value::bool(true));
+    assert_eq!(ask(seen, &[0.0, 0.0, -8.0]), Value::bool(false));
+}
+
+#[test]
+fn slow_motion_slows_people_but_not_the_clock() {
+    let mut w = world();
+    let me = person(&mut w, [0.0; 3]);
+    let mut walk = vec![me];
+    walk.extend(floats(&[100.0, 0.0, 0.0, 0.0]));
+    walk.extend([Value::int(0), Value::bool(true)]);
+    named(&mut w, "MOVE_GAME_THING", &walk);
+    let timer = named(&mut w, "CREATE_TIMER", &floats(&[10.0])).pop();
+    named(&mut w, "SET_GAMESPEED", &floats(&[0.5]));
+    w.advance(2.0);
+    assert!((w.things()[&me.bits].position[0] - 1.4).abs() < 1e-3);
+    let left = named(&mut w, "GET_TIMER_TIME_REMAINING", &[timer]).pop();
+    assert_eq!(left, Value::float(8.0));
+    named(&mut w, "END_GAME_SPEED", &[]);
+    w.advance(1.0);
+    assert!((w.things()[&me.bits].position[0] - 2.8).abs() < 1e-3);
+}
+
+#[test]
+fn time_of_day_limbo_shake_and_stored_camera() {
+    let mut w = world();
+    named(&mut w, "SET_GAME_TIME", &floats(&[10.0]));
+    named(&mut w, "MOVE_GAME_TIME", &floats(&[12.0, 4.0]));
+    w.advance(2.0);
+    let hour = named(&mut w, "GET_GAME_TIME", &[]).pop();
+    assert_eq!(hour, Value::float(11.0));
+
+    let me = person(&mut w, [1.0, 2.0, 3.0]);
+    named(&mut w, "MOVE_OBJECT_TO_LIMBO", &[me]);
+    assert!(w.things()[&me.bits].limbo);
+    let mut back = vec![me];
+    back.extend(floats(&[7.0, 8.0, 9.0]));
+    back.push(Value::bool(true));
+    named(&mut w, "RELEASE_OBJECT_FROM_LIMBO", &back);
+    let thing = &w.things()[&me.bits];
+    assert_eq!((thing.limbo, thing.position), (false, [7.0, 8.0, 9.0]));
+
+    let still = w.view();
+    named(&mut w, "STORE_CAMERA_DETAILS", &[]);
+    named(&mut w, "SHAKE_CAMERA", &floats(&[8.0]));
+    w.advance(0.13);
+    assert_ne!(w.view().focus, still.focus);
+    named(&mut w, "STOP_SHAKE_CAMERA", &[]);
+    assert_eq!(w.view().focus, still.focus);
+    call(&mut w, EYE, &[5.0, 6.0, 7.0]);
+    named(&mut w, "RESTORE_CAMERA_DETAILS", &[]);
+    assert_eq!(w.view().eye, still.eye);
+}

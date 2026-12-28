@@ -2,11 +2,11 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D e rivedere alcune scene con personaggi, musica e voci.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 63,4%, funzioni riscritte 5,0%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 70,2%, funzioni riscritte 7,7%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 56 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica e suoni) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 86 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica e suoni) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci e suoni. Mancano effetti visivi, eserciti e creatura |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
@@ -24,7 +24,8 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Visualizzatore 3D: isole, alberi e oggetti con nome | Funziona, con texture del terreno, città, mura, campi e rocce; mancano pochi oggetti |
 | Banche di suoni `.lug` | 29 banche, 11.146 campioni, tutti leggibili |
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
-| Sottotitoli nella finestra, suoni d'ambiente, musica dinamica | Da fare |
+| Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
+| Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica, regole di gioco, IA della creatura | Da fare |
 
 Verificato sui 10 file `.chl` del disco europeo: 380.191 istruzioni e 1.196 script, riscritti identici all'originale byte per byte. Letti senza errori anche i 10 terreni e l'indice dei 3.928 file dell'archivio.
@@ -129,7 +130,11 @@ Le musiche sono file Ogg Vorbis e gli script le chiamano per nome. Un `.lug` con
 
 `bw2text.bin` ha 14.890 record da 21 byte: chiave, nome, testo, testo alternativo e chi parla. Gli script indicano una battuta con la sua posizione nella tabella, uguale in tutte le lingue. Il nome della battuta è anche quello della voce registrata.
 
-Il visualizzatore cerca musiche, banche e testi in tutta la cartella del gioco, e scrive le battute nel terminale. Volumi e attenuazione con la distanza sono approssimazioni.
+Il visualizzatore cerca musiche, banche e testi in tutta la cartella del gioco, e mostra le battute come sottotitoli, con il carattere originale. Volumi, attenuazione con la distanza e forza della vibrazione della telecamera sono approssimazioni.
+
+I caratteri sono alti 80 pixel. Il `.met` ha un record da 28 byte per segno: codice, larghezza, spazi prima e dopo, posizione nel `.fnt`. I disegni sono tratti alternati vuoti e pieni, un byte per lunghezza; 255 annuncia una lunghezza a 16 bit.
+
+I file `.cue` segnano istanti delle musiche in millesimi di secondo: gli script li usano per andare a tempo.
 
 ```sh
 # Registra su file quello che si sente in una scena

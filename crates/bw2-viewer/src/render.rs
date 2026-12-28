@@ -5,6 +5,7 @@ use crate::{
     mesh::{Chunk, Vertex},
     objects::Objects,
     scene::Scene,
+    subtitle::Subtitles,
     texture::Textures,
 };
 use glam::Vec3;
@@ -19,6 +20,7 @@ pub struct Extras {
     pub fade: [f32; 4],
     pub widescreen: bool,
     pub figures: Vec<Figure>,
+    pub subtitle: Option<String>,
 }
 
 /// Altezza di ciascuna banda, come parte di mezzo schermo.
@@ -32,6 +34,7 @@ pub struct Renderer {
     objects: Objects,
     textures: Textures,
     actors: Option<Actors>,
+    subtitles: Option<Subtitles>,
     ground: wgpu::BindGroup,
     layer_count: f32,
     globals: wgpu::Buffer,
@@ -165,6 +168,7 @@ impl Renderer {
             objects,
             textures,
             actors,
+            subtitles: scene.font.map(|f| Subtitles::new(device, format, f)),
             ground: ground.bind,
             layer_count: scene.splat.layer_count() as f32,
             terrain: pipeline(
@@ -276,6 +280,9 @@ impl Renderer {
                 &matrix,
             );
         }
+        if let Some(s) = &mut self.subtitles {
+            s.prepare((device, queue), extras.subtitle.as_deref(), (w, h));
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -323,6 +330,9 @@ impl Renderer {
         if extras.widescreen || extras.fade[3] > 0.0 {
             pass.set_pipeline(&self.overlay);
             pass.draw(0..4, 0..1);
+        }
+        if let Some(s) = &self.subtitles {
+            s.draw(&mut pass);
         }
         (visible, objects)
     }

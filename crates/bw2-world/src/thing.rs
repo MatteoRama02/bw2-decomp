@@ -29,7 +29,8 @@ pub struct ClipInfo {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Act {
     pub clip: String,
-    pub start: f32,
+    /// Secondi di animazione già visti.
+    pub time: f32,
     /// Ripetizioni; un numero negativo vuol dire senza fine.
     pub loops: f32,
 }
@@ -37,7 +38,7 @@ pub(crate) struct Act {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Walk {
     pub to: Vec3,
-    pub since: f32,
+    pub time: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +50,11 @@ pub struct Thing {
     pub facing: [f32; 2],
     /// Modello scelto dallo script al posto di quello normale.
     pub mesh: Option<String>,
+    /// Animazione usata al posto del passo normale.
+    pub gait: Option<String>,
+    /// Tolto dal mondo, ma non cancellato.
+    pub limbo: bool,
+    pub(crate) anim_speed: f32,
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
     pub(crate) walk: Option<Walk>,
@@ -62,6 +68,9 @@ impl Thing {
             position,
             facing: [0.0, -1.0],
             mesh: None,
+            gait: None,
+            limbo: false,
+            anim_speed: 1.0,
             properties: BTreeMap::new(),
             act: None,
             walk: None,
@@ -72,6 +81,17 @@ impl Thing {
         if self.kind != MARKER && self.position[1] - ground < SETTLE {
             self.position[1] = ground;
         }
+    }
+
+    pub(crate) fn forget_speed(&mut self) {
+        self.properties.remove(&SPEED);
+    }
+
+    /// Punto del mondo indicato rispetto all'oggetto e alla sua direzione.
+    pub(crate) fn place(&self, [x, y, z]: Vec3) -> Vec3 {
+        let (sin, cos) = (self.facing[0], -self.facing[1]);
+        let p = self.position;
+        [p[0] + x * cos - z * sin, p[1] + y, p[2] + x * sin + z * cos]
     }
 
     pub(crate) fn property(&self, id: u32) -> Value {
@@ -110,14 +130,14 @@ impl Thing {
         self.property(SCALE).as_f32()
     }
 
-    /// Animazione chiesta dallo script, con l'istante d'inizio.
+    /// Animazione chiesta dallo script, con i secondi già trascorsi.
     pub fn animation(&self) -> Option<(&str, f32)> {
-        self.act.as_ref().map(|a| (a.clip.as_str(), a.start))
+        self.act.as_ref().map(|a| (a.clip.as_str(), a.time))
     }
 
-    /// Istante in cui ha iniziato a camminare, se sta camminando.
-    pub fn walking_since(&self) -> Option<f32> {
-        self.walk.as_ref().map(|w| w.since)
+    /// Da quanti secondi cammina, se sta camminando.
+    pub fn walking(&self) -> Option<f32> {
+        self.walk.as_ref().map(|w| w.time)
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -135,17 +155,19 @@ impl Thing {
     pub(crate) fn advance(
         &mut self,
         dt: f32,
-        now: f32,
         clips: &HashMap<String, ClipInfo>,
         ground: Option<&dyn Fn(f32, f32) -> f32>,
     ) {
-        if let Some(a) = &self.act {
+        if let Some(a) = &mut self.act {
+            a.time += dt * self.anim_speed;
             let seconds = clips.get(&a.clip).map_or(0.0, |c| c.seconds);
-            if a.loops >= 0.0 && now - a.start >= seconds * a.loops {
+            if a.loops >= 0.0 && a.time >= seconds * a.loops {
                 self.act = None;
             }
         }
-        if let Some(to) = self.walk.as_ref().map(|w| w.to) {
+        if let Some(w) = &mut self.walk {
+            w.time += dt * self.anim_speed;
+            let to = w.to;
             self.face(to);
             let (x, z) = (to[0] - self.position[0], to[2] - self.position[2]);
             let (left, step) = (x.hypot(z), self.speed() * dt);

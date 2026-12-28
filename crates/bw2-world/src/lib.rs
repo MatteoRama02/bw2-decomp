@@ -21,6 +21,14 @@ use std::collections::{BTreeMap, HashMap};
 use thing::{Act, Walk};
 pub use thing::{ClipInfo, Thing};
 
+/// Quanto si sposta l'inquadratura per ogni unità di forza, rispetto alla distanza.
+const SHAKE: f32 = 0.001;
+
+fn distance(a: Vec3, b: Vec3) -> f32 {
+    let square: f32 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
+    square.sqrt()
+}
+
 /// Tipo dei valori che indicano un oggetto.
 const OBJECT: u32 = 4;
 
@@ -38,6 +46,17 @@ pub struct World {
     dialogue_taken: bool,
     pub sounds: Sounds,
     clock: f32,
+    /// Orologio di oggetti e personaggi, che può rallentare.
+    motion: f32,
+    speed: f32,
+    /// Ora del giorno, da 0 a 24.
+    hour: Glide<1>,
+    shake: f32,
+    stored: Option<(Vec3, Vec3)>,
+    /// Valori che gli script conservano fra un'isola e l'altra.
+    persistent: HashMap<String, Value>,
+    /// Livello dell'acqua.
+    pub water: f32,
     things: BTreeMap<u32, Thing>,
     /// Istante di scadenza e istante di avvio.
     timers: BTreeMap<u32, (f32, f32)>,
@@ -70,6 +89,13 @@ impl World {
             dialogue_taken: false,
             sounds: Sounds::default(),
             clock: 0.0,
+            motion: 0.0,
+            speed: 1.0,
+            hour: Glide::still([12.0]),
+            shake: 0.0,
+            stored: None,
+            persistent: HashMap::new(),
+            water: f32::MIN,
             things: BTreeMap::new(),
             timers: BTreeMap::new(),
             clips: HashMap::new(),
@@ -84,9 +110,16 @@ impl World {
     }
 
     pub fn view(&self) -> View {
+        let (eye, mut focus) = (self.eye.value(), self.focus.value());
+        if self.shake > 0.0 {
+            // Due oscillazioni di ritmo diverso, proporzionate alla distanza inquadrata.
+            let reach = self.shake * SHAKE * distance(eye, focus);
+            focus[0] += (self.clock * 41.0).sin() * reach;
+            focus[1] += (self.clock * 53.0).sin() * reach;
+        }
         View {
-            eye: self.eye.value(),
-            focus: self.focus.value(),
+            eye,
+            focus,
             lens: self.lens.value()[0],
             roll: self.roll.value()[0],
         }
@@ -102,9 +135,9 @@ impl World {
         self.fade.value()
     }
 
-    /// Secondi trascorsi nel gioco.
-    pub fn clock(&self) -> f32 {
-        self.clock
+    /// Secondi trascorsi per oggetti e personaggi.
+    pub fn motion(&self) -> f32 {
+        self.motion
     }
 
     pub fn things(&self) -> &BTreeMap<u32, Thing> {
@@ -114,8 +147,10 @@ impl World {
     pub fn advance(&mut self, dt: f32) {
         self.clock += dt;
         self.sounds.advance(dt);
+        self.hour.advance(dt);
+        self.motion += dt * self.speed;
         for t in self.things.values_mut() {
-            t.advance(dt, self.clock, &self.clips, self.ground.as_deref());
+            t.advance(dt * self.speed, &self.clips, self.ground.as_deref());
         }
         self.fade.advance(dt);
         self.lens.advance(dt);
@@ -315,8 +350,7 @@ impl Host for World {
                 let (_pitch, loops, _volume) = (number(s), number(s), number(s));
                 let distance = if n.name == "GAME_PLAY_SAY_SOUND_EFFECT" {
                     let (at, eye) = (s.pop_vector(), self.eye.value());
-                    let square: f32 = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum();
-                    square.sqrt()
+                    distance(at, eye)
                 } else {
                     0.0
                 };
@@ -378,15 +412,14 @@ impl Host for World {
             }
             "GET_DISTANCE" => {
                 let (a, b) = (s.pop_vector(), s.pop_vector());
-                let square: f32 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
-                s.push(Value::float(square.sqrt()));
+                s.push(Value::float(distance(a, b)));
             }
             "THING_PLAY_ANIM_STRING" => {
                 let (_blend, _flag, loops) = (number(s), s.pop(), number(s));
                 let (thing, name) = (s.pop().bits, s.pop().bits);
-                let (clip, start) = (self.text(name), self.clock);
+                let (clip, time) = (self.text(name), 0.0);
                 if let Some(t) = self.things.get_mut(&thing) {
-                    t.act = Some(Act { clip, start, loops });
+                    t.act = Some(Act { clip, time, loops });
                 }
             }
             "OVERRIDE_MESH_WITH_STRING" => {
@@ -429,10 +462,9 @@ impl Host for World {
                 // Il significato degli ultimi tre valori resta da capire.
                 let (_flag, _mode, _radius) = (s.pop(), s.pop(), number(s));
                 let to = s.pop_vector();
-                let since = self.clock;
                 if let Some(t) = self.things.get_mut(&s.pop().bits) {
                     t.act = None;
-                    t.walk = Some(Walk { to, since });
+                    t.walk = Some(Walk { to, time: 0.0 });
                 }
             }
             "PLAYED" => {
@@ -470,6 +502,137 @@ impl Host for World {
                     (end - now).max(0.0)
                 }));
             }
+            "GET_WORLD_POSITION" => {
+                let offset = s.pop_vector();
+                let thing = self.things.get(&s.pop().bits);
+                s.push_vector(thing.map_or(offset, |t| t.place(offset)));
+            }
+            "GET_TARGET_RELATIVE_POS" => {
+                let (angle, reach) = (number(s).to_radians(), number(s));
+                let (to, from) = (s.pop_vector(), s.pop_vector());
+                let length = distance(from, to);
+                // Due punti uguali non danno una direzione: ne serve una qualunque.
+                let [x, y, z] = if length > 1e-3 {
+                    std::array::from_fn(|i| (to[i] - from[i]) / length * reach)
+                } else {
+                    [0.0, 0.0, -reach]
+                };
+                let (sin, cos) = angle.sin_cos();
+                s.push_vector([
+                    from[0] + x * cos - z * sin,
+                    from[1] + y,
+                    from[2] + x * sin + z * cos,
+                ]);
+            }
+            "GET_FOCUS_POSITION" => {
+                let thing = self.things.get(&s.pop().bits);
+                s.push_vector(thing.map_or([0.0; 3], |t| t.place([0.0, 0.0, -1.0])));
+            }
+            "IS_POSITIONS_ON_THE_SAME_SIDE_OF_THE_LINE" => {
+                let (end, start) = (s.pop_vector(), s.pop_vector());
+                let (b, a) = (s.pop_vector(), s.pop_vector());
+                let side = |p: Vec3| {
+                    (end[0] - start[0]) * (p[2] - start[2])
+                        - (end[2] - start[2]) * (p[0] - start[0])
+                };
+                s.push(Value::bool(side(a) * side(b) > 0.0));
+            }
+            "GET_LAND_HEIGHT" => {
+                let [x, y, z] = s.pop_vector();
+                s.push(Value::float(self.ground.as_ref().map_or(y, |g| g(x, z))));
+            }
+            "POSSITION_UNDER_WATER" => {
+                let under = s.pop_vector()[1] < self.water;
+                s.push(Value::bool(under));
+            }
+            "POS_FIELD_OF_VIEW" => {
+                let (p, v) = (s.pop_vector(), self.view());
+                let (reach, depth) = (distance(p, v.eye), distance(v.focus, v.eye));
+                let dot: f32 = (0..3)
+                    .map(|i| (p[i] - v.eye[i]) * (v.focus[i] - v.eye[i]))
+                    .sum();
+                let limit = (v.lens / 2.0).to_radians().cos() * reach * depth;
+                s.push(Value::bool(dot > limit));
+            }
+            "GAME_TYPE" | "GAME_SUB_TYPE" => {
+                let thing = self.things.get(&s.pop().bits);
+                let kind = thing.map_or(0, |t| match n.name {
+                    "GAME_TYPE" => t.kind,
+                    _ => t.sub_kind,
+                });
+                s.push(Value::int(kind as i32));
+            }
+            "MOVE_OBJECT_TO_LIMBO" => {
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.limbo = true;
+                }
+            }
+            "RELEASE_OBJECT_FROM_LIMBO" => {
+                let (moved, to) = (s.pop().bits != 0, s.pop_vector());
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.limbo = false;
+                    if moved {
+                        t.position = to;
+                    }
+                }
+            }
+            "OVERRIDE_ANIMATION_STRING" => {
+                let gait = Some(self.text(s.pop().bits));
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.gait = gait;
+                }
+            }
+            "CANCEL_ANIM_OVERRIDE" => {
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.gait = None;
+                }
+            }
+            "SET_OBJECT_ANIM_SPEED" | "RESET_OBJECT_ANIM_SPEED" => {
+                let speed = if n.pops == 2 { number(s) } else { 1.0 };
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.anim_speed = speed.max(0.0);
+                }
+            }
+            "SET_DEFAULT_WALK_SPEED" => {
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.forget_speed();
+                }
+            }
+            // Una scena parte e finisce a velocità normale.
+            "START_GAME_SPEED" | "END_GAME_SPEED" => self.speed = 1.0,
+            "SET_GAMESPEED" => self.speed = number(s).max(0.0),
+            "SET_GAME_TIME" => self.hour = Glide::still([number(s)]),
+            "MOVE_GAME_TIME" => {
+                let (seconds, to) = (number(s), number(s));
+                self.hour.go([to], seconds, (0.0, 0.0));
+            }
+            "GET_GAME_TIME" => s.push(Value::float(self.hour.value()[0])),
+            "SET_PERSISTENT_DATA" => {
+                let value = s.pop();
+                let name = self.text(s.pop().bits);
+                self.persistent.insert(name, value);
+            }
+            "GET_PERSISTENT_DATA" => {
+                let value = self.persistent.get(&self.text(s.pop().bits));
+                s.push(value.copied().unwrap_or(Value::ZERO));
+            }
+            "GET_MUSIC_EVENT_TIME" => {
+                let (event, music) = (self.text(s.pop().bits), self.text(s.pop().bits));
+                s.push(Value::float(self.sounds.cue(&music, &event)));
+            }
+            "SHAKE_CAMERA" => self.shake = number(s).max(0.0),
+            "STOP_SHAKE_CAMERA" => self.shake = 0.0,
+            "STORE_CAMERA_DETAILS" => {
+                self.stored = Some((self.eye.value(), self.focus.value()));
+            }
+            "RESTORE_CAMERA_DETAILS" => {
+                if let Some((eye, focus)) = self.stored {
+                    (self.eye_follow, self.focus_follow) = (None, None);
+                    self.look(eye, focus);
+                }
+            }
+            // Le bande compaiono di colpo: il passaggio è sempre concluso.
+            "WIDESCREEN_TRANSISTION_FINISHED" => s.push(Value::bool(true)),
             _ => self.skip(id, s),
         }
     }

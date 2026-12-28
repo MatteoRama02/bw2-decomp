@@ -1,6 +1,6 @@
 //! Musica, voci e suoni: li trova nella cartella del gioco, li decodifica e li mescola.
 
-use crate::Result;
+use crate::{play::spoken, Result};
 use bw2_formats::{
     sound::{Bank, Coding, Wave},
     text::{self, Line},
@@ -96,6 +96,8 @@ pub struct Library {
     names: HashMap<String, (usize, Vec<usize>)>,
     music: HashMap<String, PathBuf>,
     pub lines: Vec<Line>,
+    /// Istanti notevoli delle musiche, in secondi.
+    pub cues: HashMap<String, HashMap<String, f32>>,
 }
 
 fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -116,6 +118,7 @@ impl Library {
             names: HashMap::new(),
             music: HashMap::new(),
             lines: Vec::new(),
+            cues: HashMap::new(),
         };
         let mut files = Vec::new();
         walk(game, &mut files);
@@ -126,6 +129,8 @@ impl Library {
             let result = if let Some(name) = name.strip_suffix(".ogg") {
                 library.music.insert(name.to_owned(), path.clone());
                 Ok(())
+            } else if let Some(name) = name.strip_suffix(".cue") {
+                library.add_cues(name, &path)
             } else if name.ends_with(".lug") {
                 library.add_bank(&path)
             } else if name == "bw2text.bin" && library.lines.is_empty() {
@@ -142,6 +147,19 @@ impl Library {
 
     fn add_text(&mut self, path: &Path) -> Result<()> {
         self.lines = text::parse(&fs::read(path)?)?;
+        Ok(())
+    }
+
+    /// Righe come `"siren1" = 7767`, in millesimi di secondo.
+    fn add_cues(&mut self, music: &str, path: &Path) -> Result<()> {
+        let text = String::from_utf8_lossy(&fs::read(path)?).to_lowercase();
+        let cue = |line: &str| {
+            let (name, time) = line.split_once('=')?;
+            let seconds = time.trim().parse::<f32>().ok()? / 1000.0;
+            Some((name.trim().trim_matches('"').to_owned(), seconds))
+        };
+        let cues = text.lines().filter_map(cue).collect();
+        self.cues.insert(music.trim().to_owned(), cues);
         Ok(())
     }
 
@@ -414,7 +432,7 @@ impl Audio {
                 let Some(line) = self.library.lines.get(line) else {
                     return Ok(());
                 };
-                println!("{}: {}", line.speaker, line.text);
+                println!("{}: {}", line.speaker, spoken(&line.text));
                 let name = line.name.to_lowercase();
                 // Alcune battute sono solo scritte.
                 if self.library.names.contains_key(&name) {

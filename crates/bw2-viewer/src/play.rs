@@ -3,6 +3,7 @@
 use crate::{
     actors::Figure, audio::Library, camera::Camera, cast, render::Extras, scene::Scene, Result,
 };
+use bw2_formats::text::Line;
 use bw2_script::{native, Program};
 use bw2_world::{Game, Sound, Thing, World};
 
@@ -11,8 +12,20 @@ const WALK_SPEED: f32 = 1.4;
 const RUN_SPEED: f32 = 5.5;
 const RUN_FROM: f32 = 2.5;
 
+/// Toglie da una battuta le indicazioni di regia fra parentesi quadre.
+pub fn spoken(text: &str) -> String {
+    let mut inside = false;
+    let keep = |c: &char| {
+        let hidden = inside || *c == '[';
+        inside = hidden && *c != ']';
+        !hidden
+    };
+    text.chars().filter(keep).collect()
+}
+
 pub struct Show {
     game: Game<'static>,
+    lines: Vec<Line>,
 }
 
 impl Show {
@@ -28,6 +41,8 @@ impl Show {
             world.sounds.lines = library.line_seconds();
         }
         world.sounds.lengths = library.lengths();
+        world.sounds.cues.clone_from(&library.cues);
+        world.water = scene.terrain.water;
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
         let mut game = Game::new(program, world);
@@ -37,7 +52,8 @@ impl Show {
                 .start(name, &[])
                 .ok_or_else(|| format!("script {name} assente"))?;
         }
-        Ok(Self { game })
+        let lines = library.lines.clone();
+        Ok(Self { game, lines })
     }
 
     pub fn advance(&mut self, dt: f32) -> Result<()> {
@@ -70,8 +86,14 @@ impl Show {
             fade: world.fade(),
             widescreen: world.widescreen,
             figures: self.figures(),
+            subtitle: self.subtitle(),
         };
         (Camera::from_view(world.view()), extras)
+    }
+
+    fn subtitle(&self) -> Option<String> {
+        let line = self.lines.get(self.game.world.sounds.line()?)?;
+        Some(spoken(&line.text))
     }
 
     fn figures(&self) -> Vec<Figure> {
@@ -83,17 +105,20 @@ impl Show {
                 (None, Some(look)) => look.model,
                 (None, None) => cast::prop(t.kind, t.sub_kind)?,
             };
-            let now = world.clock();
-            let (clip, time) = match (t.animation(), t.walking_since(), look) {
-                (Some((clip, start)), ..) => (clip, now - start),
-                (None, Some(since), Some(look)) => {
+            let now = world.motion();
+            let (clip, time) = match (t.animation(), t.walking(), look) {
+                (Some((clip, time)), ..) => (clip, time),
+                (None, Some(time), Some(look)) => {
                     // L'animazione tiene il passo della velocità scelta dallo script.
                     let (clip, natural) = if t.speed() > RUN_FROM {
                         (look.run, RUN_SPEED)
                     } else {
                         (look.walk, WALK_SPEED)
                     };
-                    (clip, (now - since) * t.speed() / natural)
+                    (
+                        t.gait.as_deref().unwrap_or(clip),
+                        time * t.speed() / natural,
+                    )
                 }
                 // Sfasati, per non muoversi tutti all'unisono.
                 (None, None, Some(look)) => (look.idle, now + id as f32 * 0.37),
@@ -108,7 +133,8 @@ impl Show {
                 scale: t.scale(),
             })
         };
-        world.things().iter().filter_map(figure).collect()
+        let things = world.things().iter().filter(|(_, t)| !t.limbo);
+        things.filter_map(figure).collect()
     }
 
     /// Elenca le funzioni del gioco che la scena ha chiesto e che non esistono ancora.

@@ -1,8 +1,14 @@
 //! Una scena del gioco pilotata dal suo script.
 
 use crate::{
-    actors::Figure, audio::Library, camera::Camera, cast, effects::Theatre, render::Extras,
-    scene::Scene, Result,
+    actors::Figure,
+    audio::Library,
+    camera::Camera,
+    cast,
+    effects::{Blend, Facing, Sprite, Theatre},
+    render::Extras,
+    scene::Scene,
+    Result,
 };
 use bw2_formats::text::Line;
 use bw2_script::{native, Program};
@@ -55,7 +61,8 @@ impl Show {
                 .ok_or_else(|| format!("script {name} assente"))?;
         }
         let lines = library.lines.clone();
-        let theatre = scene.effects.clone().map(Theatre::new);
+        let theatre = scene.effects.clone();
+        let theatre = theatre.map(|e| Theatre::new(e, Some(scene.ground.clone())));
         Ok(Self {
             game,
             lines,
@@ -97,19 +104,62 @@ impl Show {
 
     pub fn frame(&self) -> (Camera, Extras) {
         let world = &self.game.world;
+        let mut sprites = self.theatre.as_ref().map_or(Vec::new(), Theatre::sprites);
+        sprites.extend(self.hint());
         let extras = Extras {
             fade: world.fade(),
             widescreen: world.widescreen,
             figures: self.figures(),
             subtitle: self.subtitle(),
-            sprites: self.theatre.as_ref().map_or(Vec::new(), Theatre::sprites),
+            list: self.list(),
+            sprites,
         };
         (Camera::from_view(world.view()), extras)
     }
 
     fn subtitle(&self) -> Option<String> {
-        let line = self.lines.get(self.game.world.sounds.line()?)?;
+        let world = &self.game.world;
+        // Senza battute si legge il nome della pergamena indicata.
+        let title = || world.things().get(&world.hand.over?)?.title;
+        let line = self.lines.get(world.sounds.line().or_else(title)?)?;
         Some(spoken(&line.text))
+    }
+
+    /// Tributi e obiettivi, uno per riga.
+    fn list(&self) -> Option<String> {
+        let world = &self.game.world;
+        let mut rows = Vec::new();
+        if world.tribute_shown && !world.widescreen {
+            rows.push(format!("Tributi: {:.0}", world.tribute));
+        }
+        for e in world.visible_objectives() {
+            let text = spoken(&self.lines.get(e.line)?.text);
+            let mark = if e.done { "[x]" } else { "[  ]" };
+            rows.push(format!("{}{mark} {}", "    ".repeat(e.depth), text.trim()));
+        }
+        (!rows.is_empty()).then(|| rows.join("\n"))
+    }
+
+    /// Mouse disegnato accanto alla mano, quando uno script suggerisce di premere.
+    fn hint(&self) -> Option<Sprite> {
+        let world = &self.game.world;
+        if !world.hand.suggests_press() || world.camera_taken {
+            return None;
+        }
+        let at = glam::Vec3::from(world.hand.position);
+        let size = at.distance(world.view().eye.into()) * 0.035;
+        Some(Sprite {
+            texture: "handicons.dds".into(),
+            centre: at + glam::Vec3::Y * size * 5.0,
+            half: [size; 2],
+            angle: 0.0,
+            facing: Facing::Screen,
+            // Quattro per quattro riquadri. Il secondo della terza riga ha acceso il tasto
+            // destro: qui si afferra con il sinistro, quindi va specchiato.
+            uv: [0.5, 0.5, -0.25, 0.25],
+            colour: [1.0; 4],
+            blend: Blend::Over,
+        })
     }
 
     fn figures(&self) -> Vec<Figure> {

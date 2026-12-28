@@ -1,4 +1,4 @@
-//! Sottotitoli, con i caratteri originali del gioco.
+//! Sottotitoli e obiettivi, con i caratteri originali del gioco.
 
 use crate::render::{DEPTH, SAMPLES};
 use bw2_formats::font::Font;
@@ -7,14 +7,25 @@ use wgpu::util::DeviceExt;
 /// Altezza di una riga e larghezza massima, come parte dello schermo.
 const LINE: f32 = 0.05;
 const WIDTH: f32 = 0.8;
+/// Lo stesso per l'elenco degli obiettivi, in alto a sinistra.
+const LIST_LINE: f32 = 0.034;
 /// Distanza dal bordo in basso.
 const MARGIN: f32 = 0.012;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Subtitle,
+    /// Una voce per riga, senza andare a capo.
+    List,
+}
+
+/// Testo e schermo per cui un disegno è pronto.
+type Ready = (String, (u32, u32), wgpu::BindGroup);
 
 pub struct Subtitles {
     font: Font,
     pipeline: wgpu::RenderPipeline,
-    /// Testo e schermo per cui il disegno è pronto.
-    ready: Option<(String, (u32, u32), wgpu::BindGroup)>,
+    ready: [Option<Ready>; 2],
 }
 
 /// Rimpicciolisce facendo la media: da bianco e nero a sfumato.
@@ -84,7 +95,7 @@ impl Subtitles {
         Self {
             font,
             pipeline,
-            ready: None,
+            ready: [None, None],
         }
     }
 
@@ -92,23 +103,31 @@ impl Subtitles {
     pub fn prepare(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
+        place: Place,
         text: Option<&str>,
         (w, h): (u32, u32),
     ) {
+        let ready = &mut self.ready[place as usize];
         let Some(text) = text else {
-            self.ready = None;
+            *ready = None;
             return;
         };
-        if matches!(&self.ready, Some((t, size, _)) if t == text && *size == (w, h)) {
+        if matches!(&*ready, Some((t, size, _)) if t == text && *size == (w, h)) {
             return;
         }
-        let scale = h as f32 * LINE / self.font.height as f32;
-        let lines = self.font.wrap(text, w as f32 * WIDTH / scale);
+        let list = place == Place::List;
+        let line = if list { LIST_LINE } else { LINE };
+        let scale = h as f32 * line / self.font.height as f32;
+        let lines = if list {
+            text.lines().map(str::to_owned).collect()
+        } else {
+            self.font.wrap(text, w as f32 * WIDTH / scale)
+        };
         if lines.is_empty() {
-            self.ready = None;
+            *ready = None;
             return;
         }
-        let (width, height, pixels) = shrink(self.font.draw(&lines), scale);
+        let (width, height, pixels) = shrink(self.font.draw(&lines, !list), scale);
         let descriptor = wgpu::TextureDescriptor {
             label: Some("sottotitolo"),
             size: wgpu::Extent3d {
@@ -126,8 +145,12 @@ impl Subtitles {
         let order = wgpu::util::TextureDataOrder::LayerMajor;
         let texture = device.create_texture_with_data(queue, &descriptor, order, &pixels);
         // Allineato ai pixel dello schermo, così le lettere restano nitide.
-        let left = (w.saturating_sub(width) / 2) as f32;
-        let bottom = (h as f32 * MARGIN).round();
+        let margin = (h as f32 * MARGIN).round();
+        let (left, bottom) = if list {
+            (margin, h as f32 - margin - height as f32)
+        } else {
+            ((w.saturating_sub(width) / 2) as f32, margin)
+        };
         let (w2, h2) = (2.0 / w as f32, 2.0 / h as f32);
         let rect = [
             left * w2 - 1.0,
@@ -135,7 +158,7 @@ impl Subtitles {
             width as f32 * w2,
             height as f32 * h2,
         ];
-        let place = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let rect = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&rect),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -147,7 +170,7 @@ impl Subtitles {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: place.as_entire_binding(),
+                    resource: rect.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -155,11 +178,11 @@ impl Subtitles {
                 },
             ],
         });
-        self.ready = Some((text.to_owned(), (w, h), bind));
+        *ready = Some((text.to_owned(), (w, h), bind));
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass) {
-        if let Some((_, _, bind)) = &self.ready {
+        for (_, _, bind) in self.ready.iter().flatten() {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, bind, &[]);
             pass.draw(0..4, 0..1);

@@ -461,7 +461,59 @@ fn scripts_see_the_hand() {
     w.hand.over = Some(me.bits);
     let over = named(&mut w, "GET_OBJECT_HAND_IS_OVER", &[]).pop();
     assert_eq!(over.bits, me.bits);
-    w.carry(me.bits, [5.0, 6.0, 7.0]);
+    w.carry(me.bits, [5.0, 6.0, 7.0], None);
     w.advance(0.1);
     assert_eq!(w.things()[&me.bits].position, [5.0, 6.0, 7.0]);
+}
+
+#[test]
+fn objectives_nest_and_complete() {
+    let mut w = world();
+    let int = Value::int;
+    let zero = Value::float(0.0);
+    let mut set = |name, a: &[Value]| {
+        named(&mut w, name, a);
+        let list = w.visible_objectives();
+        list.iter()
+            .map(|e| (e.depth, e.line, e.done))
+            .collect::<Vec<_>>()
+    };
+    for (id, line) in [(80, 10), (81, 11)] {
+        // Senza testo non c'è niente da mostrare.
+        set("SET_OBJECTIVE", &[zero, int(id), Value::float(1.0), int(0)]);
+        let text = [zero, int(id), int(line), Value::float(-1.0)];
+        set("SET_OBJECTIVE_TEXT", &text);
+    }
+    let list = set("SET_OBJECTIVE_PARENT", &[zero, int(81), int(80)]);
+    assert_eq!(list, [(0, 10, false), (1, 11, false)]);
+    let done = [zero, int(81), Value::float(1.0)];
+    assert_eq!(
+        set("SET_OBJETIVE_CURRENT", &done),
+        [(0, 10, true), (1, 11, true)]
+    );
+    assert_eq!(set("DISABLE_OBJECTIVE", &[zero, int(81)]).len(), 1);
+    assert!(set("ENABLE_DISABLE_OBJECTIVE_MENU", &[int(0)]).is_empty());
+    set("ENABLE_DISABLE_OBJECTIVE_MENU", &[int(1)]);
+    // Un giro di parentele non blocca nulla.
+    set("SET_OBJECTIVE_PARENT", &[zero, int(80), int(81)]);
+    assert!(set("RESET_ALL_OBJECTIVES", &[zero]).is_empty());
+}
+
+#[test]
+fn scripts_know_what_is_held_or_flying() {
+    let mut w = world();
+    let me = person(&mut w, [1.0, 0.0, 0.0]);
+    let read =
+        |w: &mut World, property| named(w, "GET_PROPERTY", &[Value::int(property), me]).pop();
+    assert_eq!(read(&mut w, 9), Value::bool(false));
+    w.hand.held = Some(me.bits);
+    w.carry(me.bits, [0.0; 3], None);
+    assert_eq!(read(&mut w, 9), Value::bool(true));
+    assert_eq!(read(&mut w, 5), Value::bool(false));
+    w.hand.held = None;
+    w.carry(me.bits, [0.0; 3], Some(20.0));
+    assert_eq!(read(&mut w, 5), Value::bool(true));
+    assert_eq!(read(&mut w, 12), Value::float(20.0));
+    w.free(me.bits);
+    assert_eq!(read(&mut w, 5), Value::bool(false));
 }

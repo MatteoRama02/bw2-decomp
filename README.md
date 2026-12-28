@@ -2,11 +2,11 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**, tranne un primo tutorial: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 71,9%, funzioni riscritte 8,7%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 73,8%, funzioni riscritte 10,1%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 97 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 112 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano eserciti e creatura |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -27,6 +27,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
 | Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
 | Mano divina | Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
+| Tutorial giocabili | Il primo, «Tutorial raccolta oggetti» (isola 1): pergamena, obiettivi, consigli e tributi. Mancano i filmati e i consiglieri in scena |
 | Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica completa, regole di gioco, IA della creatura | Da fare |
 
@@ -141,6 +142,21 @@ I file `.cue` segnano istanti delle musiche in millesimi di secondo: gli script 
 ```sh
 # Registra su file quello che si sente in una scena
 ./target/release/bw2-viewer percorso/Land8.ter --play percorso/Land8.chl OB_GratefulBaron 40 scena.wav
+```
+
+## Primo tutorial giocabile
+
+```sh
+./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl Land1PickupTutorial
+```
+
+È lo script originale: clicca la pergamena di bronzo, poi porta le cinque rocce fuori dal cerchio rosso. Obiettivi e tributi sono in alto a sinistra, i consigli hanno voce e sottotitoli. Gli obiettivi risultano raggiunti quando gli script portano a 1 il loro valore: è dedotto dall'uso, come il nome dell'effetto numero 306, l'unico riconosciuto fra quelli indicati con un numero (il suo cerchio coincide con l'area controllata dallo script).
+
+Lo stesso si può provare senza finestra: ogni mossa ha un istante, il punto in cui premere e, se serve, quello in cui lasciare.
+
+```sh
+./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl Land1PickupTutorial \
+  --moves '3:968.6,1508.9 45:967.3,1521.8>975,1552' 50 prova.png
 ```
 
 ## Mano divina

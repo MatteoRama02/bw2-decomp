@@ -3,7 +3,10 @@
 //! I nomi dei parametri sono quelli dei dati originali. Il loro significato è dedotto dai
 //! nomi, dai valori e dalle texture: l'aspetto è vicino all'originale, non identico.
 
-use bw2_formats::effect::{Effects, Values};
+use bw2_formats::{
+    effect::{Effects, Values},
+    terrain::Terrain,
+};
 use bw2_world::Thing;
 use glam::Vec3;
 use std::{
@@ -28,6 +31,8 @@ pub enum Facing {
     Upright,
     /// Allungato in una direzione.
     Along(Vec3),
+    /// Verticale, con la base in una direzione.
+    Wall(Vec3),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,6 +269,49 @@ struct Part {
     quad: bool,
     /// Nasce dalle particelle di un'altra parte.
     parent: Option<usize>,
+    ribbon: Option<Ribbon>,
+}
+
+/// Nastro teso attorno a un cerchio.
+#[derive(Debug, Clone)]
+struct Ribbon {
+    texture: Rc<str>,
+    radius: f32,
+    /// Quota minima sul terreno.
+    lowest: f32,
+    height: f32,
+    colour: [f32; 4],
+    /// Ripetizioni della texture per unità, e scorrimento al secondo.
+    density: f32,
+    speed: f32,
+    /// Fascia della texture: inizio e altezza.
+    band: [f32; 2],
+}
+
+impl Ribbon {
+    /// `mesh` è il modello dai cui punti nasce: si conosce solo il cerchio di raggio 1.
+    fn new(v: &Values, mesh: &Values) -> Option<Self> {
+        if mesh.text("meshfilename") != Some("m_cylinder") {
+            return None;
+        }
+        let n = |v: &Values, name| v.number(name).unwrap_or(0.0);
+        let (middle, band) = (n(v, "vcentre"), n(v, "vdensity"));
+        Some(Self {
+            texture: v.text("texturefilename")?.to_lowercase().into(),
+            radius: n(mesh, "scale.x"),
+            lowest: n(mesh, "minheight"),
+            height: n(v, "width"),
+            colour: [
+                linear(n(v, "red")),
+                linear(n(v, "green")),
+                linear(n(v, "blue")),
+                n(v, "alpha") / 255.0,
+            ],
+            density: n(v, "udensity"),
+            speed: n(v, "uscrollspeed"),
+            band: [middle - band / 2.0, band],
+        })
+    }
 }
 
 /// Un effetto pronto da avviare.
@@ -300,6 +348,10 @@ impl Recipe {
             parts.push(Part {
                 keys,
                 quad: kind == Some(15.0),
+                ribbon: drawable.filter(|_| kind == Some(17.0)).and_then(|d| {
+                    let mesh = v.text(&format!("drawable number {} filename", parent?))?;
+                    Ribbon::new(d, effects.get(mesh)?)
+                }),
                 parent: parent.filter(|&p| p >= 0.0).map(|p| p as usize),
             });
         }
@@ -362,11 +414,13 @@ pub struct Theatre {
     recipes: HashMap<String, Option<Rc<Recipe>>>,
     playing: BTreeMap<u32, Playing>,
     dice: Dice,
+    ground: Option<Rc<Terrain>>,
 }
 
 impl Theatre {
-    pub fn new(effects: Effects) -> Self {
+    pub fn new(effects: Effects, ground: Option<Rc<Terrain>>) -> Self {
         Self {
+            ground,
             effects,
             recipes: HashMap::new(),
             playing: BTreeMap::new(),
@@ -419,7 +473,10 @@ impl Theatre {
 
     pub fn sprites(&self) -> Vec<Sprite> {
         let mut out = Vec::new();
-        self.playing.values().for_each(|p| p.sprites(&mut out));
+        for p in self.playing.values() {
+            p.sprites(&mut out);
+            p.ribbons(self.ground.as_deref(), &mut out);
+        }
         out
     }
 }
@@ -432,6 +489,48 @@ impl Playing {
         };
         let from = self.particles.iter().filter(|p| p.part == parent);
         from.map(|p| self.place(p) - self.position).collect()
+    }
+
+    fn ribbons(&self, ground: Option<&Terrain>, out: &mut Vec<Sprite>) {
+        const SIDES: usize = 64;
+        if self.stopped {
+            return;
+        }
+        for r in self.recipe.parts.iter().filter_map(|p| p.ribbon.as_ref()) {
+            let radius = r.radius * self.scale;
+            let point = |i: usize| {
+                let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                let mut p = self.position + Vec3::new(cos, 0.0, sin) * radius;
+                if let Some(g) = ground {
+                    p.y = p.y.max(g.elevation_at(p.x, p.z) + r.lowest);
+                }
+                p
+            };
+            // Un numero intero di ripetizioni, perché il nastro si chiuda.
+            let turns = (std::f32::consts::TAU * radius * r.density)
+                .round()
+                .max(1.0);
+            let ([red, green, blue, alpha], tint) = (r.colour, self.tint);
+            for i in 0..SIDES {
+                let (a, b) = (point(i), point(i + 1));
+                let u = (i as f32 / SIDES as f32 * turns + self.age * r.speed).rem_euclid(1.0);
+                out.push(Sprite {
+                    texture: r.texture.clone(),
+                    centre: (a + b) / 2.0,
+                    half: [a.distance(b) / 2.0, r.height / 2.0],
+                    angle: 0.0,
+                    facing: Facing::Wall(b - a),
+                    uv: [u, r.band[0], turns / SIDES as f32, r.band[1]],
+                    colour: [
+                        red * tint[0],
+                        green * tint[1],
+                        blue * tint[2],
+                        alpha * tint[3],
+                    ],
+                    blend: Blend::Over,
+                });
+            }
+        }
     }
 
     fn place(&self, p: &Particle) -> Vec3 {
@@ -689,7 +788,7 @@ mod tests {
 
     #[test]
     fn an_effect_is_born_spreads_and_fades_out() {
-        let mut theatre = Theatre::new(effects());
+        let mut theatre = Theatre::new(effects(), None);
         let mut things = BTreeMap::new();
         things.insert(7, Thing::effect("s.ves", [0.0, 10.0, 0.0], 0.5));
         let mut step = |things: &_, seconds: f32| {

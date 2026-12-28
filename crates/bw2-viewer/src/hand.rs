@@ -558,7 +558,9 @@ impl Hand {
                     continue;
                 }
                 if busy || flying {
-                    world.carry(id, origin.into());
+                    let speed = l.body.velocity.length();
+                    let flying = !held && !l.body.asleep;
+                    world.carry(id, origin.into(), flying.then_some(speed));
                 } else {
                     world.free(id);
                 }

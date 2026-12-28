@@ -7,7 +7,7 @@ use crate::{
     objects::Objects,
     scene::Scene,
     sprites::Sprites,
-    subtitle::Subtitles,
+    subtitle::{Place, Subtitles},
     texture::Textures,
 };
 use glam::Vec3;
@@ -23,6 +23,8 @@ pub struct Extras {
     pub widescreen: bool,
     pub figures: Vec<Figure>,
     pub subtitle: Option<String>,
+    /// Obiettivi, uno per riga.
+    pub list: Option<String>,
     pub sprites: Vec<Sprite>,
 }
 
@@ -293,7 +295,13 @@ impl Renderer {
             s.prepare((device, queue), &self.textures, &extras.sprites, view);
         }
         if let Some(s) = &mut self.subtitles {
-            s.prepare((device, queue), extras.subtitle.as_deref(), (w, h));
+            let texts = [
+                (Place::Subtitle, &extras.subtitle),
+                (Place::List, &extras.list),
+            ];
+            for (place, text) in texts {
+                s.prepare((device, queue), place, text.as_deref(), (w, h));
+            }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,

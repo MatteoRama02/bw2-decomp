@@ -35,102 +35,120 @@ fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>
 }
 
 fn screenshot(scene: Scene, frame: (Camera, Extras), output: &str) -> Result<()> {
-    screenshot_without(scene, frame, &[], output)
+    Stage::new(scene)?.save(&frame, output)
 }
 
-/// Immagine dell'isola senza gli oggetti presi dalla mano.
-fn screenshot_without(
-    scene: Scene,
-    frame: (Camera, Extras),
-    taken: &[hand::Taken],
-    output: &str,
-) -> Result<()> {
-    const W: u32 = 1600;
-    const H: u32 = 900;
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .ok_or("nessuna GPU disponibile")?;
-    let info = adapter.get_info();
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&device_descriptor(&adapter), None))?;
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d {
-            width: W,
-            height: H,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let mut renderer = Renderer::new(&device, &queue, format, scene);
-    for (model, instance) in taken {
-        renderer.take(model, instance);
+const W: u32 = 1600;
+const H: u32 = 900;
+
+/// Disegna senza finestra.
+struct Stage {
+    info: wgpu::AdapterInfo,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    texture: wgpu::Texture,
+    renderer: Renderer,
+}
+
+impl Stage {
+    fn new(scene: Scene) -> Result<Self> {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .ok_or("nessuna GPU disponibile")?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&device_descriptor(&adapter), None))?;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: W,
+                height: H,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let renderer = Renderer::new(&device, &queue, format, scene);
+        Ok(Self {
+            info: adapter.get_info(),
+            device,
+            queue,
+            texture,
+            renderer,
+        })
     }
-    let view = texture.create_view(&Default::default());
-    let (mut visible, start) = ((0, 0), Instant::now());
-    const FRAMES: u32 = 100;
-    for _ in 0..FRAMES {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        visible = renderer.draw(
-            &device,
-            &queue,
+
+    /// Blocchi di terreno e oggetti visibili.
+    fn draw(&mut self, frame: &(Camera, Extras)) -> (usize, usize) {
+        let view = self.texture.create_view(&Default::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let visible = self.renderer.draw(
+            &self.device,
+            &self.queue,
             &mut encoder,
             &view,
             (W, H),
             (&frame.0, &frame.1),
         );
-        queue.submit([encoder.finish()]);
-        device.poll(wgpu::Maintain::Wait);
+        self.queue.submit([encoder.finish()]);
+        self.device.poll(wgpu::Maintain::Wait);
+        visible
     }
-    println!(
-        "{} ({:?}): {:.2} ms a fotogramma, {}/{} blocchi e {} oggetti visibili, {} rettangoli di effetti",
-        info.name,
-        info.backend,
-        start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES),
-        visible.0,
-        renderer.chunk_count(),
-        visible.1,
-        frame.1.sprites.len()
-    );
-    let stride = W * 4; // 6400, già multiplo di 256
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: u64::from(stride * H),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: None,
+
+    fn save(&mut self, frame: &(Camera, Extras), output: &str) -> Result<()> {
+        const FRAMES: u32 = 100;
+        let (mut visible, start) = ((0, 0), Instant::now());
+        for _ in 0..FRAMES {
+            visible = self.draw(frame);
+        }
+        println!(
+            "{} ({:?}): {:.2} ms a fotogramma, {}/{} blocchi e {} oggetti visibili, {} rettangoli di effetti",
+            self.info.name,
+            self.info.backend,
+            start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES),
+            visible.0,
+            self.renderer.chunk_count(),
+            visible.1,
+            frame.1.sprites.len()
+        );
+        let stride = W * 4; // 6400, già multiplo di 256
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(stride * H),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
             },
-        },
-        texture.size(),
-    );
-    queue.submit([encoder.finish()]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-        let _ = tx.send(r);
-    });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv()??;
-    let mut png = png::Encoder::new(fs::File::create(output)?, W, H);
-    png.set_color(png::ColorType::Rgba);
-    png.set_depth(png::BitDepth::Eight);
-    png.write_header()?
-        .write_image_data(&buffer.slice(..).get_mapped_range())?;
-    Ok(())
+            self.texture.size(),
+        );
+        self.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv()??;
+        let mut png = png::Encoder::new(fs::File::create(output)?, W, H);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header()?
+            .write_image_data(&buffer.slice(..).get_mapped_range())?;
+        Ok(())
+    }
 }
 
 fn library(terrain: &str) -> Library {
@@ -182,8 +200,116 @@ fn try_hand(scene: Scene, (x, z): (f32, f32), seconds: f32, output: &str) -> Res
             f.model, f.position, f.tilt
         );
     }
-    let taken = std::mem::take(&mut hand.taken);
-    screenshot_without(scene, (camera, extras), &taken, output)
+    let mut stage = Stage::new(scene)?;
+    for (model, instance) in &hand.taken {
+        stage.renderer.take(model, instance);
+    }
+    stage.save(&(camera, extras), output)
+}
+
+/// Una mossa di prova: istante, punto in cui premere e punto in cui lasciare.
+struct Move {
+    at: f32,
+    from: [f32; 2],
+    to: [f32; 2],
+}
+
+/// Mosse come `12:968,1508` (un clic) o `40:967,1521>940,1540` (prendi e porta), separate da spazi.
+fn moves(text: &str) -> Result<Vec<Move>> {
+    let point = |t: &str| -> Result<[f32; 2]> {
+        let (x, z) = t.split_once(',').ok_or("punto senza virgola")?;
+        Ok([x.parse()?, z.parse()?])
+    };
+    let one = |t: &str| {
+        let (at, path) = t.split_once(':').ok_or("mossa senza istante")?;
+        let (from, to) = path.split_once('>').unwrap_or((path, path));
+        Ok(Move {
+            at: at.parse()?,
+            from: point(from)?,
+            to: point(to)?,
+        })
+    };
+    text.split_whitespace().map(one).collect()
+}
+
+/// Gioca una scena senza finestra, con le mosse date, e fotografa la fine.
+fn rehearse(
+    scene: Scene,
+    mut show: play::Show,
+    moves: &[Move],
+    seconds: f32,
+    output: &str,
+) -> Result<()> {
+    // Mezzo secondo per arrivare, uno e mezzo per spostarsi, mezzo da fermi.
+    const PRESS: f32 = 0.5;
+    const CARRY: f32 = 1.5;
+    const RELEASE: f32 = 2.5;
+    const DT: f32 = 1.0 / 60.0;
+    let ground = scene.ground.clone();
+    let solids = solids::Solids::new(&scene.batches, hand::movable);
+    let mut hand = hand::Hand::new(&scene.batches);
+    let land = body::Land {
+        height: &|x, z| ground.elevation_at(x, z),
+        water: scene.terrain.water,
+        solids: &solids,
+    };
+    let spot = |[x, z]: [f32; 2]| glam::Vec3::new(x, ground.elevation_at(x, z) + 0.5, z);
+    let first = spot(moves.first().ok_or("nessuna mossa")?.from);
+    let eye = first + glam::Vec3::new(0.0, 45.0, 45.0);
+    let free = Camera::from_map([eye.x, eye.y, eye.z, first.x, first.y, first.z]);
+    let mut stage = Stage::new(scene)?;
+    let mut frame = (free, Extras::default());
+    let (mut said, mut listed) = (None, None);
+    for i in 0..(seconds / DT) as u32 {
+        let now = i as f32 * DT;
+        let filmed = show.holds_camera();
+        if !filmed {
+            show.look(&free);
+        }
+        show.advance(DT)?;
+        frame = show.frame();
+        if frame.1.subtitle != said {
+            said.clone_from(&frame.1.subtitle);
+            println!("{now:6.1}  \"{}\"", said.as_deref().unwrap_or(""));
+        }
+        if frame.1.list != listed {
+            listed.clone_from(&frame.1.list);
+            println!(
+                "{now:6.1}  {}",
+                listed.as_deref().unwrap_or("-").replace('\n', " | ")
+            );
+        }
+        let turn = moves.iter().rfind(|m| m.at <= now);
+        let aim = turn.or(moves.first()).map_or(first, |m| {
+            let t = ((now - m.at - PRESS) / CARRY).clamp(0.0, 1.0);
+            spot(m.from).lerp(spot(m.to), t)
+        });
+        let ray = (!show.holds_camera()).then(|| (eye, (aim - eye).normalize()));
+        let bounds = |m: &str| stage.renderer.bounds(m);
+        let world = Some(show.world());
+        hand.advance(DT, ray, &land, &mut frame.1.figures, world, &bounds);
+        for m in moves {
+            let passes = |t: f32| now < m.at + t && now + DT >= m.at + t;
+            if passes(PRESS) {
+                let held = hand.grab(&frame.1.figures, Some(show.world()), &bounds);
+                println!(
+                    "{now:6.1}  premuto: {}",
+                    if held { "preso" } else { "clic" }
+                );
+            } else if passes(RELEASE) {
+                hand.release(&land);
+            }
+        }
+        for (model, instance) in hand.taken.drain(..) {
+            stage.renderer.take(&model, &instance);
+        }
+        // Ogni tanto si disegna: è così che si caricano i modelli e le loro misure.
+        if i % 10 == 0 {
+            stage.draw(&frame);
+        }
+    }
+    show.report();
+    stage.save(&frame, output)
 }
 
 /// Mostra effetti visivi in fila, a dieci unità l'uno dall'altro.
@@ -196,7 +322,7 @@ fn show_effects(
 ) -> Result<()> {
     const STEP: f32 = 10.0;
     let effects = scene.effects.clone().ok_or("effetti visivi assenti")?;
-    let mut theatre = effects::Theatre::new(effects);
+    let mut theatre = effects::Theatre::new(effects, Some(scene.ground.clone()));
     let names: Vec<&str> = names.split(',').collect();
     let row = (names.len() - 1) as f32 * STEP;
     let place = |(i, name): (usize, &&str)| {
@@ -269,6 +395,11 @@ fn run() -> Result<()> {
             show.report();
             screenshot(scene, show.frame(), output)
         }
+        [file, "--play", script_file, script, "--moves", list, seconds, output] => {
+            let scene = Scene::load(file)?.with_actors(file)?;
+            let show = play::Show::new(script_file, script, &scene, &library(file))?;
+            rehearse(scene, show, &moves(list)?, seconds.parse()?, output)
+        }
         [file, "--check-audio"] => {
             let (good, bad) = library(file).check();
             bad.iter().for_each(|e| eprintln!("{e}"));
@@ -297,6 +428,7 @@ fn run() -> Result<()> {
         _ => Err("uso:
   bw2-viewer FILE.ter
   bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png|USCITA.wav]
+  bw2-viewer FILE.ter --play FILE.chl SCRIPT --moves 'ISTANTE:X,Z>X,Z ...' SECONDI USCITA.png
   bw2-viewer FILE.ter --effects EFFETTO.ves,... X Z SECONDI USCITA.png
   bw2-viewer FILE.ter --hand X Z SECONDI USCITA.png
   bw2-viewer FILE.ter --check-audio

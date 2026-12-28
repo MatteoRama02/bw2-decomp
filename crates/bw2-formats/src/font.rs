@@ -104,14 +104,18 @@ impl Font {
         lines
     }
 
-    /// Disegna righe centrate: larghezza, altezza e un byte per pixel, 0 oppure 1.
-    pub fn draw(&self, lines: &[String]) -> (usize, usize, Vec<u8>) {
+    /// Disegna righe, centrate o allineate a sinistra: larghezza, altezza e un byte per pixel, 0 oppure 1.
+    pub fn draw(&self, lines: &[String], centred: bool) -> (usize, usize, Vec<u8>) {
         let widths = lines.iter().map(|l| self.measure(l));
         let width = widths.fold(0.0, f32::max).ceil() as usize + self.height;
         let height = lines.len() * self.height;
         let mut out = vec![0; width * height];
         for (row, line) in lines.iter().enumerate() {
-            let mut pen = (width as f32 - self.measure(line)) / 2.0;
+            let mut pen = if centred {
+                (width as f32 - self.measure(line)) / 2.0
+            } else {
+                self.height as f32 / 2.0
+            };
             for g in line.chars().filter_map(|c| self.glyph(c)) {
                 let left = (pen + g.before).round().max(0.0) as usize;
                 for (y, pixels) in g.pixels.chunks_exact(g.width.max(1)).enumerate() {

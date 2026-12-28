@@ -30,6 +30,7 @@ fn axes(s: &Sprite, eye: Vec3, right: Vec3) -> (Vec3, Vec3) {
         Facing::Screen => (right, right.cross(view)),
         Facing::Flat => (Vec3::X, Vec3::NEG_Z),
         Facing::Upright => (view.cross(Vec3::Y).normalize_or(right), Vec3::Y),
+        Facing::Wall(d) => (d.normalize_or(Vec3::X), Vec3::Y),
         Facing::Along(d) => {
             let d = d.normalize_or(Vec3::Y);
             (view.cross(d).normalize_or(right), d)

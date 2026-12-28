@@ -30,7 +30,7 @@ fn reads_draws_and_wraps() {
     assert_eq!(f.glyphs[&97].pixels, [0, 1, 1, 0]);
     assert_eq!(f.measure("a a"), 8.0);
     assert_eq!(f.wrap("a a a", 8.0), ["a a", "a"]);
-    let (w, h, pixels) = f.draw(&["a".into()]);
+    let (w, h, pixels) = f.draw(&["a".into()], true);
     assert_eq!((w, h), (5, 2));
     assert_eq!(pixels, [0, 0, 0, 1, 0, 0, 0, 1, 0, 0]);
 }

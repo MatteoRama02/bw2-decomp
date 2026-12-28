@@ -24,14 +24,14 @@
 <text x="812" y="217" fill="#b9b4a3" font-size="14" text-anchor="end">819 su 822</text>
 <text x="28" y="261" fill="#f3f0e7" font-size="15">Chiamate degli script coperte</text>
 <rect x="300" y="249" width="260" height="14" rx="4" fill="#3a382f"/>
-<rect x="300" y="249" width="186.9" height="14" rx="4" fill="#d9a93a"/>
-<text x="634" y="261" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">71,9%</text>
-<text x="812" y="261" fill="#b9b4a3" font-size="14" text-anchor="end">38.239 su 53.182</text>
+<rect x="300" y="249" width="192.0" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="261" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">73,8%</text>
+<text x="812" y="261" fill="#b9b4a3" font-size="14" text-anchor="end">39.264 su 53.182</text>
 <text x="28" y="305" fill="#f3f0e7" font-size="15">Funzioni del gioco riscritte</text>
 <rect x="300" y="293" width="260" height="14" rx="4" fill="#3a382f"/>
-<rect x="300" y="293" width="22.8" height="14" rx="4" fill="#d9a93a"/>
-<text x="634" y="305" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">8,7%</text>
-<text x="812" y="305" fill="#b9b4a3" font-size="14" text-anchor="end">97 su 1.106</text>
+<rect x="300" y="293" width="26.3" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="305" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">10,1%</text>
+<text x="812" y="305" fill="#b9b4a3" font-size="14" text-anchor="end">112 su 1.106</text>
 <text x="28" y="349" fill="#f3f0e7" font-size="15">Fisica, regole e IA della creatura</text>
 <rect x="300" y="337" width="260" height="14" rx="4" fill="#3a382f"/>
 <text x="634" y="349" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">0%</text>

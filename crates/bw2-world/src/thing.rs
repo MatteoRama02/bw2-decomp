@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, HashMap};
 /// Proprietà il cui valore iniziale non è zero.
 const HEALTH: u32 = 1;
 const ANGLE: u32 = 2;
+/// Lanciato, travolto o in caduta.
+const FLYING: u32 = 5;
+pub(crate) const IN_HAND: u32 = 9;
 const SCALE: u32 = 8;
 const SPEED: u32 = 12;
 /// Altezza sul terreno.
@@ -19,6 +22,7 @@ const MOBILE: u32 = 8;
 const ROCK: u32 = 33;
 /// Tipo assegnato qui agli effetti: quello del gioco non è noto.
 const EFFECT: u32 = u32::MAX;
+const SCROLL: u32 = u32::MAX - 1;
 /// Gli script misurano la velocità in unità per turno, e i turni sono dieci al secondo.
 const TURNS: f32 = 10.0;
 /// Passo di chi cammina, in unità al secondo: quello dell'animazione maschile normale.
@@ -27,6 +31,14 @@ const WALK_SPEED: f32 = 1.4;
 /// Chi è sepolto sale in superficie; chi è sospeso scende solo se manca meno di così,
 /// altrimenti sta su qualcos'altro.
 const SETTLE: f32 = 1.5;
+
+/// Effetti indicati con un numero di cui si conosce il nome.
+///
+/// 306: il suo cerchio ha raggio 5 e gli script lo ingrandiscono di 5,5 attorno a un'area di
+/// raggio 27,5.
+pub(crate) fn numbered_effect(number: u32) -> Option<&'static str> {
+    (number == 306).then_some("gp_s_area.ves")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClipInfo {
@@ -79,6 +91,12 @@ pub struct Thing {
     pub(crate) carried: bool,
     /// Uno script vieta di prenderlo.
     pub(crate) fixed: bool,
+    /// Uno script vieta che si sposti.
+    pub(crate) rooted: bool,
+    /// Velocità in volo.
+    pub(crate) flying: Option<f32>,
+    /// Riga dei testi da mostrare a chi lo indica.
+    pub title: Option<usize>,
     pub(crate) anim_speed: f32,
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
@@ -98,6 +116,9 @@ impl Thing {
             effect: None,
             carried: false,
             fixed: false,
+            rooted: false,
+            flying: None,
+            title: None,
             anim_speed: 1.0,
             properties: BTreeMap::new(),
             act: None,
@@ -118,10 +139,23 @@ impl Thing {
         thing
     }
 
+    /// Pergamena da cliccare: di bronzo, d'argento o d'oro.
+    pub(crate) fn scroll(metal: u32, position: Vec3) -> Self {
+        let metal = match metal {
+            1 => "bronze",
+            2 => "silver",
+            _ => "gold",
+        };
+        let mut thing = Self::effect(&format!("gp_s_scroll_{metal}.ves"), position, 1.0);
+        thing.kind = SCROLL;
+        thing.mesh = Some(format!("m_scroll_{metal}"));
+        thing
+    }
+
     /// Come si afferra, se si può.
     pub fn pickable(&self) -> Option<Pick> {
         match self.kind {
-            _ if self.fixed || self.limbo => None,
+            _ if self.fixed || self.rooted || self.limbo => None,
             VILLAGER | CHILD => Some(Pick::Person),
             ANIMAL => Some(Pick::Animal),
             MOBILE | ROCK => Some(Pick::Object),
@@ -151,6 +185,12 @@ impl Thing {
     }
 
     pub(crate) fn property(&self, id: u32) -> Value {
+        match (id, self.flying) {
+            (FLYING, _) => return Value::bool(self.flying.is_some()),
+            // In volo la velocità è in unità al secondo.
+            (SPEED, Some(speed)) => return Value::float(speed),
+            _ => {}
+        }
         self.properties.get(&id).copied().unwrap_or(match id {
             HEALTH | SCALE => Value::float(1.0),
             SPEED => Value::float(WALK_SPEED / TURNS),

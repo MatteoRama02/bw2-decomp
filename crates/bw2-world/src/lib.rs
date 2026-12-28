@@ -6,6 +6,7 @@
 
 mod camera;
 mod hand;
+mod objectives;
 mod sound;
 mod thing;
 
@@ -17,6 +18,7 @@ use bw2_script::{
 pub use camera::{progress, Vec3, View, DEFAULT_LENS};
 use camera::{Glide, Path};
 pub use hand::{Hand, Pick};
+pub use objectives::{Entry, Objectives};
 pub use sound::Sound;
 use sound::Sounds;
 use std::collections::{BTreeMap, HashMap};
@@ -61,6 +63,13 @@ pub struct World {
     pub water: f32,
     things: BTreeMap<u32, Thing>,
     pub hand: Hand,
+    pub objectives: Objectives,
+    /// Gli script possono nascondere l'elenco, o mostrarlo anche nelle scene.
+    pub(crate) objectives_shown: bool,
+    pub(crate) objectives_in_scenes: bool,
+    /// Tributi guadagnati, e se vanno mostrati.
+    pub tribute: f32,
+    pub tribute_shown: bool,
     /// Istante di scadenza e istante di avvio.
     timers: BTreeMap<u32, (f32, f32)>,
     /// Animazioni note, per nome in minuscolo.
@@ -101,6 +110,11 @@ impl World {
             water: f32::MIN,
             things: BTreeMap::new(),
             hand: Hand::default(),
+            objectives: Objectives::default(),
+            objectives_shown: true,
+            objectives_in_scenes: false,
+            tribute: 0.0,
+            tribute_shown: false,
             timers: BTreeMap::new(),
             clips: HashMap::new(),
             ground: None,
@@ -137,6 +151,13 @@ impl World {
 
     pub fn fade(&self) -> [f32; 4] {
         self.fade.value()
+    }
+    /// Elenco degli obiettivi, vuoto quando non va mostrato.
+    pub fn visible_objectives(&self) -> Vec<Entry> {
+        if !self.objectives_shown || (self.widescreen && !self.objectives_in_scenes) {
+            return Vec::new();
+        }
+        self.objectives.entries()
     }
 
     /// Secondi trascorsi per oggetti e personaggi.
@@ -426,8 +447,14 @@ impl Host for World {
             }
             "GET_PROPERTY" => {
                 let (thing, property) = (s.pop().bits, s.pop().bits);
-                let value = self.things.get(&thing).map(|t| t.property(property));
-                s.push(value.unwrap_or(Value::ZERO));
+                let value = match self.things.get(&thing) {
+                    Some(_) if property == thing::IN_HAND => {
+                        Value::bool(self.hand.held == Some(thing))
+                    }
+                    Some(t) => t.property(property),
+                    None => Value::ZERO,
+                };
+                s.push(value);
             }
             "SET_PROPERTY" => {
                 let (value, thing, property) = (s.pop(), s.pop().bits, s.pop().bits);
@@ -655,6 +682,89 @@ impl Host for World {
                 let id = s.pop().bits;
                 if self.things.get(&id).is_some_and(|t| t.effect.is_some()) {
                     self.things.remove(&id);
+                }
+            }
+            "VISUAL_EFFECT_POSITION" => {
+                (0..6).for_each(|_| {
+                    s.pop();
+                });
+                let (seconds, position) = (number(s), s.pop_vector());
+                let Some(name) = thing::numbered_effect(s.pop().bits) else {
+                    *self.missing.entry(id).or_default() += 1;
+                    return s.push(Value::ZERO);
+                };
+                let mut thing = Thing::effect(name, position, 1.0);
+                if let Some(e) = &mut thing.effect {
+                    e.ends = (seconds >= 0.0).then_some(self.clock + seconds);
+                }
+                let id = self.new_id();
+                self.things.insert(id.bits, thing);
+                s.push(id);
+            }
+            "CREATE_HIGHLIGHT" => {
+                // Gli ultimi due valori sono sempre -1.
+                s.pop();
+                s.pop();
+                let position = s.pop_vector();
+                let (_reminder, title) = (s.pop(), s.pop().bits as usize);
+                let mut scroll = Thing::scroll(s.pop().bits, position);
+                scroll.title = Some(title);
+                let id = self.new_id();
+                self.things.insert(id.bits, scroll);
+                s.push(id);
+            }
+            "RESET_ALL_OBJECTIVES" => {
+                s.pop();
+                self.objectives.clear();
+            }
+            "SET_OBJECTIVE" => {
+                // Il valore accanto al numero sembra un traguardo: non cambia ciò che si vede.
+                s.pop();
+                s.pop();
+                self.objectives.show(s.pop().bits, true);
+                s.pop();
+            }
+            "DISABLE_OBJECTIVE" => {
+                self.objectives.show(s.pop().bits, false);
+                s.pop();
+            }
+            "SET_OBJECTIVE_TEXT" => {
+                s.pop();
+                let line = s.pop().bits as usize;
+                self.objectives.describe(s.pop().bits, line);
+                s.pop();
+            }
+            "SET_OBJETIVE_CURRENT" => {
+                let current = number(s);
+                self.objectives.progress(s.pop().bits, current);
+                s.pop();
+            }
+            "SET_OBJECTIVE_PARENT" => {
+                let (parent, id) = (s.pop().bits, s.pop().bits);
+                self.objectives.nest(id, parent);
+                s.pop();
+            }
+            "ENABLE_DISABLE_OBJECTIVE_MENU" => self.objectives_shown = s.pop().bits != 0,
+            "SET_DRAW_OBJECTIVES_IN_WIDESCREEN" => {
+                self.objectives_in_scenes = s.pop().bits != 0;
+            }
+            "INCREMENT_REWARD" => self.tribute += number(s),
+            "SET_TRIBUTE_VISUAL" => self.tribute_shown = s.pop().bits != 0,
+            "ENABLE_DISABLE_HAND_ICON_DRAW" => self.hand.icon_shown = s.pop().bits != 0,
+            "SET_BINDABLE_HAND_ICON_TYPE" => {
+                let (style, action) = (s.pop().bits, s.pop().bits);
+                self.hand.icon = (action, style);
+            }
+            "SET_ID_MOVEABLE" => {
+                let (allowed, id) = (s.pop().bits != 0, s.pop().bits);
+                if let Some(t) = self.things.get_mut(&id) {
+                    t.rooted = !allowed;
+                }
+            }
+            "MOVE_VILLAGER_FOCUS" => {
+                let to = s.pop_vector();
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.face(to);
                 }
             }
             "GET_HAND_POSITION" => s.push_vector(self.hand.position),

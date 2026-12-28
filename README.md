@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 70,2%, funzioni riscritte 7,7%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 71,0%, funzioni riscritte 8,1%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,8 +15,9 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 86 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica e suoni) |
-| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci e suoni. Mancano effetti visivi, eserciti e creatura |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 90 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni ed effetti) |
+| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano eserciti e creatura |
+| Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
 | Modelli `.bwm`, statici e con scheletro | 819 su 822 leggibili |
@@ -139,6 +140,25 @@ I file `.cue` segnano istanti delle musiche in millesimi di secondo: gli script 
 ```sh
 # Registra su file quello che si sente in una scena
 ./target/release/bw2-viewer percorso/Land8.ter --play percorso/Land8.chl OB_GratefulBaron 40 scena.wav
+```
+
+## Effetti visivi
+
+`VisualEffectBinary.bin` contiene 4.042 schede. Dopo versione, impronta e numero di schede c'è una tabella da 16 byte per scheda (impronta, nome, numero di valori, posizione); ogni valore occupa 21 byte: impronta, nome, valore come testo, poi lo stesso valore come decimale, intero e byte. L'estensione del nome dice il tipo:
+
+| Tipo | Cosa descrive | Disegnato |
+|---|---|---|
+| `.ves` | L'effetto completo: elenco delle parti | Sì |
+| `.vep` | Particelle: fuoco, fumo, scintille | Sì, tranne le distorsioni |
+| `.veb` | Un rettangolo: bagliori, fasci di luce | Sì, tranne le distorsioni |
+| `.vek` | Passaggio graduale fra più schede | Sì |
+| `.vem`, `.vel`, `.vet`, `.vei` | Modelli, scie, nastri, luci | Non ancora |
+
+Il significato dei parametri è dedotto da nomi, valori e texture: movimento e dimensioni somigliano all'originale, ma non sono verificati. Gli script chiamano altri effetti per numero; la tabella che li collega ai nomi non è nei file leggibili, quindi quelli mancano.
+
+```sh
+# Guarda uno o più effetti da vicino, nel punto X Z della mappa, dopo 3 secondi
+./target/release/bw2-viewer percorso/Land3.ter --effects gp_s_hay_fire.ves,gp_s_steam.ves 1087 1645 3 effetti.png
 ```
 
 ## Perché non è una decompilazione completa

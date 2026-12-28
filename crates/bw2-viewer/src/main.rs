@@ -2,12 +2,14 @@ mod actors;
 mod audio;
 mod camera;
 mod cast;
+mod effects;
 mod ground;
 mod mesh;
 mod objects;
 mod play;
 mod render;
 mod scene;
+mod sprites;
 mod subtitle;
 mod texture;
 mod window;
@@ -71,13 +73,14 @@ fn screenshot(scene: Scene, frame: (Camera, Extras), output: &str) -> Result<()>
         device.poll(wgpu::Maintain::Wait);
     }
     println!(
-        "{} ({:?}): {:.2} ms a fotogramma, {}/{} blocchi e {} oggetti visibili",
+        "{} ({:?}): {:.2} ms a fotogramma, {}/{} blocchi e {} oggetti visibili, {} rettangoli di effetti",
         info.name,
         info.backend,
         start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES),
         visible.0,
         renderer.chunk_count(),
-        visible.1
+        visible.1,
+        frame.1.sprites.len()
     );
     let stride = W * 4; // 6400, già multiplo di 256
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -123,6 +126,37 @@ fn library(terrain: &str) -> Library {
     );
     println!("{}", library.summary());
     library
+}
+
+/// Mostra effetti visivi in fila, a dieci unità l'uno dall'altro.
+fn show_effects(
+    scene: Scene,
+    names: &str,
+    (x, z): (f32, f32),
+    seconds: f32,
+    output: &str,
+) -> Result<()> {
+    const STEP: f32 = 10.0;
+    let effects = scene.effects.clone().ok_or("effetti visivi assenti")?;
+    let mut theatre = effects::Theatre::new(effects);
+    let names: Vec<&str> = names.split(',').collect();
+    let row = (names.len() - 1) as f32 * STEP;
+    let place = |(i, name): (usize, &&str)| {
+        let x = x + i as f32 * STEP - row / 2.0;
+        let y = scene.ground.elevation_at(x, z);
+        (i as u32, bw2_world::Thing::effect(name, [x, y, z], 1.0))
+    };
+    let things = names.iter().enumerate().map(place).collect();
+    (0..(seconds * 60.0) as u32).for_each(|_| theatre.advance(1.0 / 60.0, &things));
+    let sprites = theatre.sprites();
+    println!("{} rettangoli", sprites.len());
+    let (y, back) = (scene.ground.elevation_at(x, z), row * 0.6 + 14.0);
+    let camera = Camera::from_map([x, y + back * 0.4, z + back, x, y + 2.0, z]);
+    let extras = Extras {
+        sprites,
+        ..Default::default()
+    };
+    screenshot(scene, (camera, extras), output)
 }
 
 /// Scrive su file quello che si sentirebbe nella scena.
@@ -186,9 +220,15 @@ fn run() -> Result<()> {
             let camera = Camera::from_map([x - 55.0, ground + 50.0, z - 55.0, x, ground, z]);
             screenshot(Scene::load(file)?, (camera, Extras::default()), output)
         }
+        [file, "--effects", names, x, z, seconds, output] => {
+            let scene = Scene::load(file)?.with_actors(file)?;
+            let (x, z): (f32, f32) = (x.parse()?, z.parse()?);
+            show_effects(scene, names, (x, z), seconds.parse()?, output)
+        }
         _ => Err("uso:
   bw2-viewer FILE.ter
   bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png|USCITA.wav]
+  bw2-viewer FILE.ter --effects EFFETTO.ves,... X Z SECONDI USCITA.png
   bw2-viewer FILE.ter --check-audio
   bw2-viewer FILE.ter --screenshot | --screenshot-start | --screenshot-at X Z  USCITA.png"
             .into()),

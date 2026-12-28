@@ -19,7 +19,7 @@ pub use sound::Sound;
 use sound::Sounds;
 use std::collections::{BTreeMap, HashMap};
 use thing::{Act, Walk};
-pub use thing::{ClipInfo, Thing};
+pub use thing::{ClipInfo, Effect, Thing};
 
 /// Quanto si sposta l'inquadratura per ogni unità di forza, rispetto alla distanza.
 const SHAKE: f32 = 0.001;
@@ -152,6 +152,7 @@ impl World {
         for t in self.things.values_mut() {
             t.advance(dt * self.speed, &self.clips, self.ground.as_deref());
         }
+        self.move_effects();
         self.fade.advance(dt);
         self.lens.advance(dt);
         self.roll.advance(dt);
@@ -175,6 +176,28 @@ impl World {
             if let Some(t) = self.things.get(id) {
                 let o = offset.value();
                 *target = Glide::still(std::array::from_fn(|i| t.position[i] + o[i]));
+            }
+        }
+    }
+
+    /// Gli effetti seguono l'oggetto a cui sono attaccati e finiscono con lui o a tempo scaduto.
+    fn move_effects(&mut self) {
+        let attached = |(id, t): (&u32, &Thing)| {
+            let e = t.effect.as_ref()?;
+            let over = e.ends.is_some_and(|end| end <= self.clock);
+            let host = e.host.map(|h| self.things.get(&h).map(|h| h.position));
+            let place = if over {
+                None
+            } else {
+                host.unwrap_or(Some(t.position))
+            };
+            Some((*id, place))
+        };
+        let places: Vec<_> = self.things.iter().filter_map(attached).collect();
+        for (id, place) in places {
+            match (place, self.things.get_mut(&id)) {
+                (Some(p), Some(t)) => t.position = p,
+                _ => drop(self.things.remove(&id)),
             }
         }
     }
@@ -596,6 +619,46 @@ impl Host for World {
             "SET_DEFAULT_WALK_SPEED" => {
                 if let Some(t) = self.things.get_mut(&s.pop().bits) {
                     t.forget_speed();
+                }
+            }
+            "VISUAL_EFFECT_POSITION_WITH_STRING" | "VISUAL_EFFECT_OBJECT_WITH_STRING" => {
+                let on_object = n.name == "VISUAL_EFFECT_OBJECT_WITH_STRING";
+                // Direzione e bersaglio servono ad altri tipi di effetto.
+                let unused = if on_object { 1 } else { 6 };
+                for _ in 0..unused {
+                    s.pop();
+                }
+                let seconds = number(s);
+                let (host, position) = if on_object {
+                    let host = s.pop().bits;
+                    (Some(host), self.position(host))
+                } else {
+                    (None, s.pop_vector())
+                };
+                let (scale, strength) = (number(s), number(s));
+                let name = self.text(s.pop().bits);
+                let mut thing = Thing::effect(&name, position, scale);
+                if let Some(e) = &mut thing.effect {
+                    e.strength = strength;
+                    e.ends = (seconds >= 0.0).then_some(self.clock + seconds);
+                    e.host = host;
+                }
+                let id = self.new_id();
+                self.things.insert(id.bits, thing);
+                s.push(id);
+            }
+            "STOP_PLAYING_VISUAL_EFFECT" => {
+                let id = s.pop().bits;
+                if self.things.get(&id).is_some_and(|t| t.effect.is_some()) {
+                    self.things.remove(&id);
+                }
+            }
+            "SET_OBJECT_COLOUR" => {
+                let (b, g, r) = (number(s), number(s), number(s));
+                let thing = self.things.get_mut(&s.pop().bits);
+                if let Some(e) = thing.and_then(|t| t.effect.as_mut()) {
+                    let colour = [r, g, b].map(|v| (v / 255.0).clamp(0.0, 1.0));
+                    e.tint[..3].copy_from_slice(&colour);
                 }
             }
             // Una scena parte e finisce a velocità normale.

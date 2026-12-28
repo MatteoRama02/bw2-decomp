@@ -12,6 +12,8 @@ const SPEED: u32 = 12;
 /// Altezza sul terreno.
 const ALTITUDE: u32 = 25;
 const MARKER: u32 = 1;
+/// Tipo assegnato qui agli effetti: quello del gioco non è noto.
+const EFFECT: u32 = u32::MAX;
 /// Gli script misurano la velocità in unità per turno, e i turni sono dieci al secondo.
 const TURNS: f32 = 10.0;
 /// Passo di chi cammina, in unità al secondo: quello dell'animazione maschile normale.
@@ -41,6 +43,19 @@ pub(crate) struct Walk {
     pub time: f32,
 }
 
+/// Un effetto visivo: fuoco, fumo, luce.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effect {
+    pub name: String,
+    pub strength: f32,
+    /// Colore e opacità aggiunti dallo script, da 0 a 1.
+    pub tint: [f32; 4],
+    /// Istante in cui finisce.
+    pub(crate) ends: Option<f32>,
+    /// Oggetto a cui è attaccato.
+    pub(crate) host: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thing {
     pub kind: u32,
@@ -54,6 +69,7 @@ pub struct Thing {
     pub gait: Option<String>,
     /// Tolto dal mondo, ma non cancellato.
     pub limbo: bool,
+    pub effect: Option<Effect>,
     pub(crate) anim_speed: f32,
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
@@ -70,11 +86,25 @@ impl Thing {
             mesh: None,
             gait: None,
             limbo: false,
+            effect: None,
             anim_speed: 1.0,
             properties: BTreeMap::new(),
             act: None,
             walk: None,
         }
+    }
+
+    pub fn effect(name: &str, position: Vec3, scale: f32) -> Self {
+        let mut thing = Self::new(EFFECT, 0, position);
+        thing.properties.insert(SCALE, Value::float(scale));
+        thing.effect = Some(Effect {
+            name: name.to_owned(),
+            strength: 1.0,
+            tint: [1.0; 4],
+            ends: None,
+            host: None,
+        });
+        thing
     }
 
     pub(crate) fn settle(&mut self, ground: f32) {

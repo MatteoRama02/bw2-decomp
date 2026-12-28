@@ -1,7 +1,8 @@
 //! Una scena del gioco pilotata dal suo script.
 
 use crate::{
-    actors::Figure, audio::Library, camera::Camera, cast, render::Extras, scene::Scene, Result,
+    actors::Figure, audio::Library, camera::Camera, cast, effects::Theatre, render::Extras,
+    scene::Scene, Result,
 };
 use bw2_formats::text::Line;
 use bw2_script::{native, Program};
@@ -26,6 +27,7 @@ pub fn spoken(text: &str) -> String {
 pub struct Show {
     game: Game<'static>,
     lines: Vec<Line>,
+    theatre: Option<Theatre>,
 }
 
 impl Show {
@@ -53,11 +55,20 @@ impl Show {
                 .ok_or_else(|| format!("script {name} assente"))?;
         }
         let lines = library.lines.clone();
-        Ok(Self { game, lines })
+        let theatre = scene.effects.clone().map(Theatre::new);
+        Ok(Self {
+            game,
+            lines,
+            theatre,
+        })
     }
 
     pub fn advance(&mut self, dt: f32) -> Result<()> {
-        Ok(self.game.advance(dt)?)
+        self.game.advance(dt)?;
+        if let Some(t) = &mut self.theatre {
+            t.advance(dt, self.game.world.things());
+        }
+        Ok(())
     }
 
     /// Suoni chiesti dall'ultima volta.
@@ -87,6 +98,7 @@ impl Show {
             widescreen: world.widescreen,
             figures: self.figures(),
             subtitle: self.subtitle(),
+            sprites: self.theatre.as_ref().map_or(Vec::new(), Theatre::sprites),
         };
         (Camera::from_view(world.view()), extras)
     }

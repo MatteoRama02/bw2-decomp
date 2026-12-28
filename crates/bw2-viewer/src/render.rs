@@ -1,10 +1,12 @@
 use crate::{
     actors::{Actors, Figure},
     camera::Camera,
+    effects::Sprite,
     ground::Ground,
     mesh::{Chunk, Vertex},
     objects::Objects,
     scene::Scene,
+    sprites::Sprites,
     subtitle::Subtitles,
     texture::Textures,
 };
@@ -21,6 +23,7 @@ pub struct Extras {
     pub widescreen: bool,
     pub figures: Vec<Figure>,
     pub subtitle: Option<String>,
+    pub sprites: Vec<Sprite>,
 }
 
 /// Altezza di ciascuna banda, come parte di mezzo schermo.
@@ -35,6 +38,7 @@ pub struct Renderer {
     textures: Textures,
     actors: Option<Actors>,
     subtitles: Option<Subtitles>,
+    sprites: Option<Sprites>,
     ground: wgpu::BindGroup,
     layer_count: f32,
     globals: wgpu::Buffer,
@@ -155,6 +159,9 @@ impl Renderer {
         let actors = scene
             .studio
             .map(|s| Actors::new(device, format, &layout, &shader, &textures, s));
+        let sprites = scene
+            .effect_files
+            .map(|f| Sprites::new(device, format, &layout, &textures, f));
         let objects = Objects::new(
             (device, queue),
             format,
@@ -168,6 +175,7 @@ impl Renderer {
             objects,
             textures,
             actors,
+            sprites,
             subtitles: scene.font.map(|f| Subtitles::new(device, format, f)),
             ground: ground.bind,
             layer_count: scene.splat.layer_count() as f32,
@@ -280,6 +288,10 @@ impl Renderer {
                 &matrix,
             );
         }
+        if let Some(s) = &mut self.sprites {
+            let view = (camera.eye, camera.right());
+            s.prepare((device, queue), &self.textures, &extras.sprites, view);
+        }
         if let Some(s) = &mut self.subtitles {
             s.prepare((device, queue), extras.subtitle.as_deref(), (w, h));
         }
@@ -327,6 +339,9 @@ impl Renderer {
         pass.draw(0..4, 1..2);
         pass.set_pipeline(&self.water);
         pass.draw(0..4, 0..1);
+        if let Some(s) = &self.sprites {
+            s.draw(&mut pass);
+        }
         if extras.widescreen || extras.fade[3] > 0.0 {
             pass.set_pipeline(&self.overlay);
             pass.draw(0..4, 0..1);

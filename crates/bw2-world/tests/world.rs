@@ -127,8 +127,8 @@ fn things_timers_and_properties() {
 fn unknown_functions_keep_the_stack_balanced() {
     let mut w = world();
     call(&mut w, FOCUS, &[1.0, 2.0, 3.0]);
-    let s = call(&mut w, 622, &[0.0; 13]);
-    assert_eq!((s.len(), w.missing.get(&622)), (1, Some(&1)));
+    let s = call(&mut w, 620, &[0.0; 11]);
+    assert_eq!((s.len(), w.missing.get(&620)), (1, Some(&1)));
 }
 
 #[test]
@@ -400,4 +400,39 @@ fn time_of_day_limbo_shake_and_stored_camera() {
     call(&mut w, EYE, &[5.0, 6.0, 7.0]);
     named(&mut w, "RESTORE_CAMERA_DETAILS", &[]);
     assert_eq!(w.view().eye, still.eye);
+}
+
+#[test]
+fn effects_follow_their_host_and_end() {
+    let mut w = world();
+    let me = person(&mut w, [1.0, 0.0, 0.0]);
+    let mut on_me = |seconds| {
+        let arguments = [
+            Value::int(0),
+            Value::float(0.5),
+            Value::float(2.0),
+            me,
+            Value::float(seconds),
+            Value::ZERO,
+        ];
+        named(&mut w, "VISUAL_EFFECT_OBJECT_WITH_STRING", &arguments).pop()
+    };
+    let (short, endless) = (on_me(1.0), on_me(-1.0));
+    let mut colour = vec![endless];
+    colour.extend(floats(&[255.0, 0.0, 51.0]));
+    named(&mut w, "SET_OBJECT_COLOUR", &colour);
+    let mut to = vec![me];
+    to.extend(floats(&[9.0, 1.0, 0.0]));
+    named(&mut w, "SET_POSITION", &to);
+    w.advance(0.5);
+    let fire = &w.things()[&endless.bits];
+    assert_eq!((fire.position, fire.scale()), ([9.0, 1.0, 0.0], 2.0));
+    let effect = fire.effect.as_ref().unwrap();
+    assert_eq!((effect.strength, effect.tint), (0.5, [1.0, 0.0, 0.2, 1.0]));
+    assert!(w.things().contains_key(&short.bits));
+    w.advance(0.6);
+    assert!(!w.things().contains_key(&short.bits) && w.things().contains_key(&endless.bits));
+    named(&mut w, "OBJECT_DELETE", &[me, Value::ZERO, Value::ZERO]);
+    w.advance(0.1);
+    assert!(w.things().is_empty());
 }

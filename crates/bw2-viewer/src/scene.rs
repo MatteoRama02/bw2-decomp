@@ -1,6 +1,7 @@
 use crate::{actors::Studio, ground::Splat, mesh::Mesh, Result};
 use bw2_formats::{
     archive::{Archive, Entry},
+    effect::Effects,
     font::Font,
     map::Map,
     model::{self, Model, Vertex},
@@ -63,6 +64,9 @@ pub struct Scene {
     pub studio: Option<Studio>,
     /// Carattere dei sottotitoli.
     pub font: Option<Font>,
+    /// Effetti visivi e archivio delle loro texture.
+    pub effects: Option<Effects>,
+    pub effect_files: Option<(Archive<File>, Files)>,
     pub ground: Rc<Terrain>,
 }
 
@@ -143,6 +147,8 @@ impl Scene {
             camera: None,
             studio: None,
             font: None,
+            effects: None,
+            effect_files: None,
             ground: terrain.clone(),
         };
         // L'archivio sta due cartelle sopra i terreni, i `.bwe` accanto.
@@ -190,6 +196,15 @@ impl Scene {
             .ok_or("cartella dei dati assente")?;
         self.studio = Some(Studio::load(data)?);
         let read = |name| std::fs::read(data.join(name));
+        match read("VisualEffects/VisualEffectBinary.bin") {
+            Ok(b) => {
+                self.effects = Some(Effects::parse(&b)?);
+                let archive = Archive::open(File::open(data.join("Everything.stuff"))?)?;
+                let index = by_name(&archive);
+                self.effect_files = Some((archive, index));
+            }
+            Err(e) => eprintln!("effetti visivi non caricati: {e}"),
+        }
         self.font = match (read("f1.met"), read("f1.fnt")) {
             (Ok(metrics), Ok(drawings)) => Some(Font::parse(&metrics, &drawings)?),
             // Senza il carattere restano voci e testo nel terminale.

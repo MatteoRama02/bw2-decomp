@@ -1,6 +1,6 @@
 //! Oggetti e personaggi creati dagli script.
 
-use crate::{Creature, Pick, Placed, Vec3};
+use crate::{town::Trade, Creature, Pick, Placed, Vec3};
 use bw2_script::vm::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -190,6 +190,9 @@ pub struct Thing {
     pub holder: Option<u32>,
     pub(crate) town: Option<u32>,
     pub(crate) building: Option<u32>,
+    pub(crate) trade: Option<Trade>,
+    /// Lo comanda uno script: da solo non fa niente.
+    pub(crate) scripted: bool,
 }
 
 impl Thing {
@@ -230,6 +233,8 @@ impl Thing {
             holder: None,
             town: None,
             building: None,
+            trade: None,
+            scripted: false,
         }
     }
 
@@ -271,6 +276,8 @@ impl Thing {
             VILLAGER | CHILD => Some(Pick::Person),
             ANIMAL => Some(Pick::Animal),
             MOBILE | ROCK => Some(Pick::Object),
+            // Un albero abbattuto resta dov'è.
+            TREE if self.fall.is_none() => Some(Pick::Tree),
             _ => None,
         }
     }
@@ -323,7 +330,7 @@ impl Thing {
     pub(crate) fn store(&mut self, resource: u32, amount: f32) -> f32 {
         let held = self.stock.entry(resource).or_default();
         *held = (*held + amount).max(0.0);
-        if self.kind == RESOURCE {
+        if self.kind == RESOURCE || self.kind == MOBILE {
             // Misure scelte a occhio: i due modelli hanno dimensioni molto diverse.
             let full = if resource == 0 { 40000.0 } else { 600.0 };
             let scale = (*held / full).cbrt().min(1.5);

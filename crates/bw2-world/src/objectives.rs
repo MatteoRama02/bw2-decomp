@@ -19,7 +19,7 @@ struct Objective {
 pub struct Entry {
     pub depth: usize,
     pub line: usize,
-    /// Numero da mettere nel testo al posto di `%i`.
+    /// Numero da mettere nel testo al posto di `%i` o `%d`.
     pub value: Option<i32>,
     pub done: bool,
 }

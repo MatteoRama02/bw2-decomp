@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 79,2%, funzioni riscritte 15,9%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 79,4%, funzioni riscritte 16,1%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 176 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 179 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano gli eserciti |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -32,7 +32,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Tutorial giocabili | I primi due dell'isola 1, «Tutorial raccolta oggetti» e «Tutorial sui cittadini»: pergamene, obiettivi, consigli, tributi e quattro mestieri. Mancano i filmati |
 | Lezione con la creatura | Giocabile sull'isola 3 con scimmia, mucca, lupo e leone: guinzaglio, campo, roccia, premio o punizione. Mancano i filmati |
 | Missioni giocabili | Le tre pergamene d'argento dell'isola 1: «Sasso in giardino», «Cascata dei Nomadi» e «I Nomadi» |
-| Partita | Dall'isola 1, nell'ordine originale. La pergamena d'oro porta all'isola 2, che si gioca fino alla fuga; poi si arriva alla 3, dove per ora funziona la lezione con la creatura. Non si salva |
+| Partita | Dall'isola 1, nell'ordine originale. La pergamena d'oro porta all'isola 2, che si gioca fino alla fuga; poi si arriva alla 3, dove si nutre la città e si creano i primi Discepoli. Non si salva |
 | Scelta della creatura | Giocabile, dalle presentazioni dei consiglieri alla conferma. Manca il filmato iniziale |
 | Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica completa, regole di gioco, IA della creatura | Da fare |
@@ -231,7 +231,18 @@ Sull'isola 2 si gioca tutta la fuga dagli Aztechi, e si può cominciare da lì c
 3. clicca il recinto e lascia rotolare i barili;
 4. prendi il bastone in fiamme e avvicinalo alle cinque balle di fieno.
 
-Dopo il secondo vulcano si passa all'isola 3, con la creatura che dorme nel recinto. Gli eserciti non si vedono ancora, quindi barili e balle rotolano verso nessuno, e il vulcano è incompleto. Sull'isola 3 gli script credono che la città sia senza abitanti, e un consigliere lo dice. Le isole successive partono allo stesso modo, ma non sono state giocate.
+Dopo il secondo vulcano si passa all'isola 3, con la creatura che dorme nel recinto. Gli eserciti non si vedono ancora, quindi barili e balle rotolano verso nessuno, e il vulcano è incompleto. Le isole successive partono allo stesso modo, ma non sono state giocate.
+
+Sull'isola 3 (`Land3.ter`, `Land3.chl`) si segue il tutorial della città fino alla prima casa da costruire:
+
+1. clicca la pergamena d'oro nel campo;
+2. tieni premuto su un campo finché il grano in mano basta, poi lascialo sul Magazzino (servono 200 unità);
+3. lascia tre adulti nel campo: diventano contadini;
+4. porta alberi al Magazzino fino a 800 unità di legno;
+5. lascia tre adulti accanto a un albero: diventano taglialegna;
+6. clicca la pergamena accanto al Centro città per il giro delle statue.
+
+I Discepoli lavorano da soli e portano il raccolto al Magazzino. Quantità, tempi e distanze sono scelti a occhio, i campi e gli alberi non si esauriscono e gli abitanti non mangiano ancora. La costruzione delle case non c'è: il tutorial si ferma lì.
 
 Un doppio clic a terra avvicina la telecamera a quel punto; la distanza a cui si ferma è scelta a occhio.
 

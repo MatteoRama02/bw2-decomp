@@ -14,6 +14,7 @@ mod sound;
 mod steer;
 mod tame;
 mod thing;
+mod town;
 
 pub use advisor::{Act as AdvisorAct, Advisor, Advisors, Aim};
 use bw2_script::{
@@ -226,6 +227,8 @@ impl World {
             t.advance(dt * self.speed, &self.clips, self.ground.as_deref());
         }
         self.work();
+        self.gather(dt);
+        self.toil();
         self.move_effects();
         self.detach();
         self.fade.advance(dt);
@@ -496,6 +499,7 @@ impl Host for World {
                 if let Some(ground) = &self.ground {
                     thing.settle(ground(position[0], position[2]));
                 }
+                thing.scripted = true;
                 self.things.insert(id.bits, thing);
                 s.push(id);
             }
@@ -668,6 +672,50 @@ impl Host for World {
                 let to = s.pop_vector();
                 let id = s.pop().bits;
                 self.send(id, to);
+                if let Some(t) = self.things.get_mut(&id) {
+                    t.scripted = true;
+                }
+            }
+            "RELEASE_FROM_SCRIPT" => {
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.scripted = false;
+                }
+            }
+            "FLOCK_ATTACH" => {
+                s.pop();
+                let (flock, member) = (s.pop(), s.pop().bits);
+                // I gruppi che non sono città non esistono ancora.
+                if !self.join(member, flock.bits) {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                s.push(flock);
+            }
+            "ID_SIZE" => {
+                let size = self.population(s.pop().bits);
+                if size.is_none() {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                s.push(Value::float(size.unwrap_or(0) as f32));
+            }
+            "GET_DISCIPLE_TYPE" => {
+                let trade = self.trade_of(s.pop().bits);
+                s.push(Value::int(trade as i32));
+            }
+            "GET_DISCIPLE_COUNT_IN_TOWN" => {
+                let (town, trade) = (s.pop().bits, s.pop().bits);
+                s.push(Value::float(self.disciples(trade, town) as f32));
+            }
+            "CALL_ADULT_NEAR" => {
+                // Il penultimo numero è il mestiere che l'adulto non deve già avere; gli altri
+                // due sono sempre zero.
+                s.pop();
+                let busy = s.pop().bits;
+                s.pop();
+                let (reach, at) = (number(s), s.pop_vector());
+                s.push(Value {
+                    bits: self.adult_near(at, reach, busy).unwrap_or(0),
+                    kind: OBJECT,
+                });
             }
             "PLAYED" | "HAS_CREATURE_FINISHED_SCRIPT_ACTION" => {
                 let id = s.pop().bits;
@@ -989,12 +1037,14 @@ impl Host for World {
             }
             "ADD_RESOURCE" => {
                 let (id, amount, kind) = (s.pop().bits, number(s), s.pop().bits);
+                let id = self.larder(id);
                 let thing = self.things.get_mut(&id);
                 let added = thing.map_or(0.0, |t| t.store(kind, amount));
                 s.push(Value::float(added));
             }
             "GET_RESOURCE" => {
                 let (id, kind) = (s.pop().bits, s.pop().bits);
+                let id = self.larder(id);
                 let thing = self.things.get(&id);
                 s.push(Value::float(thing.map_or(0.0, |t| t.stored(kind))));
             }
@@ -1262,7 +1312,7 @@ impl Host for World {
                 // Come CALL_NEAR, 1 alla fine non ridà ciò che è già stato trovato.
                 let fresh = s.pop().bits != 0;
                 let (town, sub, kind) = (s.pop().bits, s.pop().bits, s.pop().bits);
-                let any = sub == fixture::ANY && kind == thing::FIELD;
+                let any = sub == fixture::ANY && matches!(kind, thing::FIELD | thing::VILLAGER);
                 if !any {
                     *self.missing.entry(id).or_default() += 1;
                 }

@@ -321,6 +321,31 @@ impl Hand {
         best.1
     }
 
+    /// Prende in mano una cosa appena nata, che non è ancora fra le figure.
+    fn hold_new(&mut self, id: u32, world: &World, bounds: Bounds) {
+        let Some(t) = world.things().get(&id) else {
+            return;
+        };
+        let figure = Figure {
+            model: t.mesh.clone().unwrap_or_default(),
+            clip: String::new(),
+            time: 0.0,
+            position: t.position,
+            facing: t.facing,
+            scale: t.scale(),
+            id: Some(id),
+            person: false,
+            tilt: Quat::IDENTITY,
+            virtue: 0.0,
+            rise: 1.0,
+            tool: None,
+            holder: None,
+            fading: None,
+        };
+        self.held = Some(self.adopt(id, Pick::Object, &figure, bounds));
+        self.velocity = Vec3::ZERO;
+    }
+
     /// Stacca un oggetto dell'isola: da ora si muove da solo.
     fn uproot(&mut self, s: usize, i: usize) -> usize {
         let stock = &mut self.stock[s];
@@ -353,19 +378,26 @@ impl Hand {
             Pick::Person => Kind::Person,
             Pick::Animal => Kind::Animal,
             Pick::Object => Kind::Rock,
+            Pick::Tree => Kind::Tree,
         };
         let person = kind == Kind::Person;
         let (position, rotation, half) = thing_place(f, person, bounds);
         let (lo, hi) = thing_bounds(f, person, bounds);
+        let stock = self.stock.iter().find(|s| s.model == f.model);
+        let trunk = stock.and_then(|s| {
+            let (at, radius) = s.trunk?;
+            Some((at - (lo + hi) / 2.0, radius))
+        });
         self.loose.push(Loose {
             kind,
             thing: Some(id),
             model: f.model.clone(),
             scale: f.scale,
             centre: (lo + hi) / 2.0,
-            trunk: None,
+            trunk,
             body: Body {
                 upright: matches!(kind, Kind::Person | Kind::Animal),
+                floats: kind == Kind::Tree,
                 ..Body::new(position, rotation, half)
             },
             landing: None,
@@ -555,13 +587,24 @@ impl Hand {
             if w.press(id) {
                 return true;
             }
+            if let Some(grain) = id.filter(|_| over.is_none()).and_then(|id| w.reap(id)) {
+                self.hold_new(grain, w, bounds);
+                return true;
+            }
         }
         let mut allowed = None;
-        if let (Some(id), Some(world)) = (id, world) {
+        if let (Some(id), Some(world)) = (id, world.as_deref()) {
             allowed = world.things().get(&id).and_then(|t| t.pickable());
         }
         let index = match over {
-            Some(Target::Stock(s, i)) => self.uproot(s, i),
+            Some(Target::Stock(s, i)) => {
+                let index = self.uproot(s, i);
+                let l = &mut self.loose[index];
+                if let (Kind::Tree, Some(w), Some(taken)) = (l.kind, world, self.taken.last()) {
+                    l.thing = Some(w.uprooted(taken));
+                }
+                index
+            }
             Some(Target::Loose(i)) if self.loose[i].thing.is_none() || allowed.is_some() => i,
             Some(Target::Thing(id)) => {
                 let figure = figures.iter().find(|f| f.id == Some(id));

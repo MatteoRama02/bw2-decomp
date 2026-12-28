@@ -13,6 +13,7 @@ pub enum Pick {
     Person,
     Animal,
     Object,
+    Tree,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -59,6 +60,9 @@ impl Hand {
     }
 }
 
+/// Velocità oltre la quale una persona che cade è stata lanciata, scelta a occhio.
+const TOSS: f32 = 8.0;
+
 impl World {
     /// Tiene un oggetto o, con una velocità, lo fa volare: finché non è libero non cammina.
     pub fn carry(&mut self, id: u32, position: Vec3, flying: Option<f32>) {
@@ -69,7 +73,8 @@ impl World {
                 t.walk = None;
             }
             t.carried = true;
-            t.flying = flying;
+            // Una persona appena appoggiata non è stata lanciata.
+            t.flying = flying.filter(|&v| v > TOSS || !t.is_person());
             t.position = position;
         }
     }

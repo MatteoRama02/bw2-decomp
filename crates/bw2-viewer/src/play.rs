@@ -243,7 +243,9 @@ impl Show {
         for e in world.visible_objectives() {
             let mut text = spoken(&self.lines.get(e.line)?.text);
             if let Some(value) = e.value {
-                text = text.replace("%i", &value.to_string());
+                for mark in ["%i", "%d"] {
+                    text = text.replace(mark, &value.to_string());
+                }
             }
             let mark = if e.done { "[x]" } else { "[  ]" };
             rows.push(format!("{}{mark} {}", "    ".repeat(e.depth), text.trim()));

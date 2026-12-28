@@ -185,14 +185,14 @@ impl World {
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
     }
 
-    /// Con il guinzaglio in mano si può indicare alla creatura anche un albero, una roccia o un
-    /// campo dell'isola che nessuno script ha ancora cercato.
+    /// Ciò che nessuno script ha ancora cercato: un campo, da cui cogliere il grano, e con il
+    /// guinzaglio in mano anche gli alberi e le rocce da indicare alla creatura.
     pub fn point_out(&mut self, point: Vec3) -> Option<u32> {
-        self.leash_in_hand()?;
+        let leash = self.leash_in_hand().is_some();
         let far = |f: &crate::Fixture| {
             let reach = match f.kind {
                 thing::FIELD => 8.0,
-                thing::TREE | thing::ROCK => 1.5,
+                thing::TREE | thing::ROCK if leash => 1.5,
                 _ => return None,
             };
             let [x, _, z] = f.position;
@@ -287,6 +287,7 @@ impl World {
     /// Chi gioca ha lasciato il tasto; `still` se nel frattempo la mano non si è spostata.
     /// Un doppio clic a terra chiede di avvicinarsi a quel punto, che viene restituito.
     pub fn let_go(&mut self, still: bool) -> Option<Vec3> {
+        self.put_down();
         let press = self.hand.pressed.take();
         if press.is_none() || !still {
             return None;

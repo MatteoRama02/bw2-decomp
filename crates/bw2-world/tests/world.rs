@@ -1056,10 +1056,9 @@ fn a_leashed_creature_can_be_sent_to_what_no_script_has_found() {
     tap(&mut w, Some(tree));
     let tied = named(&mut w, "GET_OBJECT_OBJECT_LEASHED_TO", &[pet]).pop();
     assert_eq!(tied.bits, tree);
-    let field = w.point_out([44.0, 0.0, 0.0]);
-    assert!(field.is_none(), "la creatura è legata all'albero");
-    named(&mut w, "ATTACH_OBJECT_LEASH_TO_HAND", &[pet]);
+    // Un campo si trova anche senza guinzaglio in mano: se ne coglie il grano.
     let field = w.point_out([44.0, 0.0, 0.0]).unwrap();
+    named(&mut w, "ATTACH_OBJECT_LEASH_TO_HAND", &[pet]);
     tap(&mut w, Some(field));
     let doing = named(&mut w, "GET_CREATURE_CURRENT_ACTION", &[pet]).pop();
     assert_eq!(doing, Value::int(48));
@@ -1284,4 +1283,138 @@ fn scripts_lay_objects_down_and_see_them_topple() {
     let launched = w.launches();
     assert_eq!(launched, [(id, [1.0, 0.0, 0.0])]);
     assert!(w.launches().is_empty());
+}
+
+/// Una città con il suo Magazzino a 50, un campo a 20 e un albero a 80.
+fn village() -> (World, Value, Value) {
+    let mut w = world();
+    let own = |mut f: Fixture, building| {
+        (f.town, f.building) = (Some(3), building);
+        f
+    };
+    w.fixtures = vec![
+        own(fixture(9, 0.0, 1.0), None),
+        own(fixture(2, 50.0, 1.0), Some(7)),
+        own(fixture(35, 20.0, 1.0), None),
+        fixture(22, 80.0, 1.0),
+    ];
+    let town = named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(3.0)]).pop();
+    let ask = [Value::int(7), town, Value::float(1.0), Value::int(0)];
+    let pit = named(&mut w, "CALL_BUILDING_IN_TOWN", &ask).pop();
+    (w, town, pit)
+}
+
+/// La mano porta qualcosa in un punto e lo lascia.
+fn drop_at(w: &mut World, id: Value, x: f32) {
+    w.hand.held = Some(id.bits);
+    w.hand.position = [x, 0.0, 0.0];
+    w.carry(id.bits, [x, 0.0, 0.0], None);
+    w.let_go(false);
+    w.free(id.bits);
+}
+
+fn stored(w: &mut World, kind: i32, at: Value) -> f32 {
+    named(w, "GET_RESOURCE", &[Value::int(kind), at])
+        .pop()
+        .as_f32()
+}
+
+fn farmers(w: &mut World, town: Value) -> f32 {
+    named(w, "GET_DISCIPLE_COUNT_IN_TOWN", &[Value::int(1), town])
+        .pop()
+        .as_f32()
+}
+
+#[test]
+fn people_join_a_town_and_are_counted_until_they_die() {
+    let (mut w, town, _) = village();
+    let size = |w: &mut World| named(w, "ID_SIZE", &[town]).pop().as_f32();
+    assert_eq!(size(&mut w), 0.0);
+    let people = [villager(&mut w, 1.0), villager(&mut w, 2.0)];
+    for p in people {
+        named(&mut w, "FLOCK_ATTACH", &[p, town, Value::int(0)]);
+    }
+    assert_eq!(size(&mut w), 2.0);
+    let ask = [Value::int(4), Value::int(5000), town, Value::int(1)];
+    let found = [0, 1].map(|_| named(&mut w, "CALL_IN", &ask).pop().bits);
+    assert_ne!(found[0], found[1]);
+    assert_eq!(named(&mut w, "CALL_IN", &ask).pop().bits, 0);
+    w.hurt(people[0].bits, 1e6);
+    assert_eq!(size(&mut w), 1.0);
+}
+
+#[test]
+fn grain_and_trees_fill_the_storehouse() {
+    let (mut w, town, pit) = village();
+    w.hand.position = [20.0, 0.0, 0.0];
+    let field = w.point_out([20.0, 0.0, 0.0]).unwrap();
+    assert_eq!(w.reap(pit.bits), None);
+    w.hand.position = [27.0, 0.0, 0.0];
+    assert_eq!(w.reap(field), None, "fuori dalle spighe");
+    w.hand.position = [20.0, 0.0, 0.0];
+    let grain = Value {
+        bits: w.reap(field).unwrap(),
+        ..town
+    };
+    w.hand.held = Some(grain.bits);
+    let handful = stored(&mut w, 0, grain);
+    w.advance(1.0);
+    assert!(stored(&mut w, 0, grain) > handful);
+    let handful = stored(&mut w, 0, grain);
+    drop_at(&mut w, grain, 52.0);
+    assert!(!w.things().contains_key(&grain.bits));
+    assert_eq!(stored(&mut w, 0, pit), handful);
+    // La città attinge al suo Magazzino.
+    assert_eq!(stored(&mut w, 0, town), handful);
+
+    let tree = |w: &mut World| Value {
+        bits: w.uprooted(&("m_tree".into(), [30.0, 0.0, 0.0, 1.0, 0.0, 0.0])),
+        ..town
+    };
+    let far = tree(&mut w);
+    drop_at(&mut w, far, 30.0);
+    assert_eq!(stored(&mut w, 1, pit), 0.0);
+    drop_at(&mut w, far, 50.0);
+    assert!(stored(&mut w, 1, pit) > 0.0);
+}
+
+#[test]
+fn a_person_left_in_a_field_farms_it() {
+    let (mut w, town, pit) = village();
+    let p = villager(&mut w, 1.0);
+    named(&mut w, "FLOCK_ATTACH", &[p, town, Value::int(0)]);
+    let mut near = floats(&[0.0, 0.0, 0.0, 100.0]);
+    near.extend([Value::int(0), Value::int(1), Value::int(0)]);
+    assert_eq!(named(&mut w, "CALL_ADULT_NEAR", &near).pop().bits, p.bits);
+    // In mano sopra il campo sa già che cosa diventerebbe.
+    let trade = |w: &mut World| named(w, "GET_DISCIPLE_TYPE", &[p]).pop().bits;
+    w.hand.held = Some(p.bits);
+    w.hand.position = [20.0, 0.0, 0.0];
+    assert_eq!(trade(&mut w), 1);
+    assert_eq!(farmers(&mut w, town), 0.0);
+    drop_at(&mut w, p, 20.0);
+    assert_eq!(farmers(&mut w, town), 1.0);
+    assert_eq!(named(&mut w, "CALL_ADULT_NEAR", &near).pop().bits, 0);
+    // Finché lo comanda uno script non lavora.
+    seconds(&mut w, 60.0);
+    assert_eq!(stored(&mut w, 0, pit), 0.0);
+    named(&mut w, "RELEASE_FROM_SCRIPT", &[p]);
+    seconds(&mut w, 120.0);
+    assert!(stored(&mut w, 0, pit) > 0.0);
+    drop_at(&mut w, p, 80.0);
+    assert_eq!((trade(&mut w), farmers(&mut w, town)), (2, 0.0));
+    drop_at(&mut w, p, 5.0);
+    assert_eq!(trade(&mut w), 0);
+}
+
+#[test]
+fn only_people_thrown_hard_are_flying() {
+    let mut w = world();
+    let p = villager(&mut w, 1.0);
+    let mut flying = |speed| {
+        w.carry(p.bits, [1.0, 1.0, 0.0], Some(speed));
+        is(&mut w, "GET_PROPERTY", &[Value::int(5), p])
+    };
+    assert!(!flying(3.0));
+    assert!(flying(20.0));
 }

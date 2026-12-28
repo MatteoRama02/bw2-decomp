@@ -1236,3 +1236,52 @@ fn a_double_click_on_the_ground_asks_to_come_closer() {
     assert_eq!(click(&mut w, true), None, "troppo tardi");
     assert_eq!(click(&mut w, false), None, "la mano si è spostata");
 }
+
+#[test]
+fn whoever_is_picked_up_forgets_where_they_were_going() {
+    let mut w = world();
+    let man = villager(&mut w, 0.0);
+    named(
+        &mut w,
+        "SET_PROPERTY",
+        &[Value::int(12), man, Value::float(1.0)],
+    );
+    let walk = |w: &mut World| {
+        let mut s = Stack::default();
+        s.push(man);
+        for v in [40.0, 0.0, 0.0, 0.0] {
+            s.push(Value::float(v));
+        }
+        s.push(Value::int(0));
+        s.push(Value::int(1));
+        w.call(157, &mut s);
+    };
+    walk(&mut w);
+    seconds(&mut w, 1.0);
+    assert_eq!(named(&mut w, "PLAYED", &[man]).pop(), Value::bool(false));
+    w.carry(man.bits, [5.0, 3.0, 5.0], None);
+    w.free(man.bits);
+    seconds(&mut w, 1.0);
+    assert!(is(&mut w, "PLAYED", &[man]));
+    assert_eq!(w.things()[&man.bits].position, [5.0, 3.0, 5.0]);
+}
+
+#[test]
+fn scripts_lay_objects_down_and_see_them_topple() {
+    let mut w = world();
+    let barrel = integers(&mut w, CREATE, &[8, 35], &[0.0; 3]).pop();
+    let id = barrel.bits;
+    assert_eq!(w.things()[&id].tilt(), [0.0; 2]);
+    let set = [Value::int(3), barrel, Value::float(90.0)];
+    named(&mut w, "SET_PROPERTY", &set);
+    let [pitch, roll] = w.things()[&id].tilt();
+    assert!((pitch.to_degrees() - 90.0).abs() < 1e-3 && roll == 0.0);
+    w.tip(id, 30.0);
+    let seen = named(&mut w, "GET_PROPERTY", &[Value::int(3), barrel]).pop();
+    assert_eq!(seen.as_f32(), 30.0);
+    // Chi non sa ancora com'è fatto il modello rimette il lancio in coda.
+    w.launch(id, [1.0, 0.0, 0.0]);
+    let launched = w.launches();
+    assert_eq!(launched, [(id, [1.0, 0.0, 0.0])]);
+    assert!(w.launches().is_empty());
+}

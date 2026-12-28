@@ -229,6 +229,9 @@ fn overlap(a: &Body, b: &Body) -> Option<(Vec3, f32)> {
 /// Bersaglio trovabile: dove sta e quanto è grande.
 type Place = (Vec3, Quat, Vec3);
 
+/// Le cose sottili si afferrano come se fossero grosse almeno così, in metà della misura.
+const HANDY: f32 = 0.5;
+
 impl Hand {
     pub fn new(batches: &[Batch]) -> Self {
         let stock = batches.iter().filter(|b| kind(&b.model).is_some());
@@ -294,6 +297,7 @@ impl Hand {
     fn find(&self, from: Vec3, d: Vec3, limit: f32, things: &[(u32, Place)]) -> Option<Target> {
         let mut best = (limit, None);
         let mut test = |target, (centre, rotation, half): Place| {
+            let half = half.max(Vec3::splat(HANDY));
             if let Some(t) = meets(from, d, centre, rotation, half).filter(|&t| t < best.0) {
                 best = (t, Some(target));
             }
@@ -440,6 +444,11 @@ impl Hand {
                 continue;
             };
             if held == Some(id) {
+                continue;
+            }
+            if pick == Pick::Object && bounds(&f.model).is_none() {
+                // Il modello non è ancora caricato, e senza misure non si sa come cade.
+                world.launch(id, velocity);
                 continue;
             }
             let known = self.loose.iter().position(|l| l.thing == Some(id));
@@ -875,6 +884,10 @@ impl Hand {
                     let speed = l.body.velocity.length();
                     let flying = !held && !l.body.asleep;
                     world.carry(id, origin.into(), flying.then_some(speed));
+                    let up = (l.body.rotation * Vec3::Y).y.clamp(-1.0, 1.0);
+                    if !l.body.upright {
+                        world.tip(id, up.acos().to_degrees());
+                    }
                 } else {
                     world.free(id);
                 }

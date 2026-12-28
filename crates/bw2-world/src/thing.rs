@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, HashMap};
 /// Proprietà il cui valore iniziale non è zero.
 pub(crate) const HEALTH: u32 = 1;
 const ANGLE: u32 = 2;
+/// Gradi di cui è inclinato in avanti e di lato: 90 è coricato.
+pub(crate) const PITCH: u32 = 3;
+const ROLL: u32 = 4;
 /// Lanciato, travolto o in caduta.
 const FLYING: u32 = 5;
 /// Vero per chi è in acqua: gli script gli tolgono salute finché affoga.
@@ -296,6 +299,11 @@ impl Thing {
     pub fn lean(&self) -> f32 {
         let t = self.fall.map_or(0.0, |t| (t / FALL).min(1.0));
         t * t * std::f32::consts::FRAC_PI_2
+    }
+
+    /// Inclinazione chiesta dagli script, in radianti: in avanti e di lato.
+    pub fn tilt(&self) -> [f32; 2] {
+        [PITCH, ROLL].map(|id| self.property(id).as_f32().to_radians())
     }
 
     pub(crate) fn falling(&self) -> bool {

@@ -2,7 +2,7 @@
 
 use crate::{
     tame::Press,
-    thing::{ABODE, HEALTH},
+    thing::{ABODE, HEALTH, PITCH},
     Vec3, World,
 };
 use bw2_script::vm::Value;
@@ -65,10 +65,19 @@ impl World {
         if let Some(t) = self.things.get_mut(&id) {
             if flying.is_none() {
                 t.hits = Default::default();
+                // Preso in mano dimentica dove stava andando.
+                t.walk = None;
             }
             t.carried = true;
             t.flying = flying;
             t.position = position;
+        }
+    }
+
+    /// Quanto è inclinato, in gradi, un oggetto che si è mosso da solo.
+    pub fn tip(&mut self, id: u32, degrees: f32) {
+        if let Some(t) = self.things.get_mut(&id) {
+            t.set_property(PITCH, Value::float(degrees), None);
         }
     }
 
@@ -101,6 +110,13 @@ impl World {
         let near = abodes.min_by(|a, b| flat(a.position).total_cmp(&flat(b.position)));
         if let Some(t) = near.filter(|t| !t.safe && flat(t.position) < REACH) {
             t.damaged = true;
+        }
+    }
+
+    /// Affida un oggetto alla fisica, con la velocità data.
+    pub fn launch(&mut self, id: u32, velocity: Vec3) {
+        if let Some(t) = self.things.get_mut(&id) {
+            t.launch = Some(velocity);
         }
     }
 

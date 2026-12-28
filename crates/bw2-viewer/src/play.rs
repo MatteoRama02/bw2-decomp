@@ -355,7 +355,9 @@ impl Show {
                 (None, None, Some(look)) => (look.idle, now + id as f32 * 0.37),
                 (None, _, None) => ("", 0.0),
             };
-            let tilt = glam::Quat::from_rotation_x(-t.lean());
+            let [pitch, roll] = t.tilt();
+            let tilt =
+                glam::Quat::from_rotation_x(-t.lean() - pitch) * glam::Quat::from_rotation_z(roll);
             let figure = Figure {
                 model: model.to_owned(),
                 clip: clip.to_owned(),

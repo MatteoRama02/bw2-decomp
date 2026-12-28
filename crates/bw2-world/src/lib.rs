@@ -1132,6 +1132,12 @@ impl Host for World {
                 let ground = self.ground.as_ref().map_or(0.0, |g| g(x, z));
                 s.push(Value::float(y - ground.max(self.water)));
             }
+            // Solo il bastone in fiamme dell'isola 2: qui basta che la fisica lo posi a terra.
+            "SET_OBJECT_CYLINDAR_OVERRIDE" => {
+                let (thing, _) = (s.pop().bits, s.pop());
+                self.launch(thing, [0.0; 3]);
+                *self.missing.entry(id).or_default() += 1;
+            }
             "SET_ID_MOVEABLE" => {
                 let (id, allowed) = (s.pop().bits, s.pop().bits != 0);
                 if let Some(t) = self.things.get_mut(&id) {
@@ -1295,6 +1301,10 @@ impl Host for World {
                     bits: self.hand.clicked.unwrap_or(0),
                     kind: OBJECT,
                 });
+            }
+            "CLEAR_CLICKED_POSITION" => {
+                s.pop();
+                self.hand.tapped = None;
             }
             "CLEAR_CLICKED_OBJECT" => {
                 s.pop();

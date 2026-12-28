@@ -2,9 +2,13 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset ed esplorare le isole in 3D e rivedere i movimenti di telecamera di alcune scene.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D e rivedere alcune scene con personaggi, musica e voci.
 
 ## Stato
+
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 63,4%, funzioni riscritte 5,0%, fisica, regole e IA 0%](docs/progress.svg)
+
+Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
 | Parte | Stato |
 |---|---|

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 386" width="840" height="386" role="img" aria-labelledby="t" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Avanzamento di bw2-decomp</title>
+<rect width="840" height="386" rx="10" fill="#14130f"/>
+<text x="28" y="40" fill="#f3f0e7" font-size="20" font-weight="600">Avanzamento</text>
+<text x="28" y="85" fill="#f3f0e7" font-size="15">Animazioni</text>
+<rect x="300" y="73" width="260" height="14" rx="4" fill="#3a382f"/>
+<rect x="300" y="73" width="260.0" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="85" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">100%</text>
+<text x="812" y="85" fill="#b9b4a3" font-size="14" text-anchor="end">1.204 su 1.204</text>
+<text x="28" y="129" fill="#f3f0e7" font-size="15">Suoni, voci e musiche</text>
+<rect x="300" y="117" width="260" height="14" rx="4" fill="#3a382f"/>
+<rect x="300" y="117" width="260.0" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="129" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">100%</text>
+<text x="812" y="129" fill="#b9b4a3" font-size="14" text-anchor="end">11.305 su 11.305</text>
+<text x="28" y="173" fill="#f3f0e7" font-size="15">Testi</text>
+<rect x="300" y="161" width="260" height="14" rx="4" fill="#3a382f"/>
+<rect x="300" y="161" width="260.0" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="173" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">100%</text>
+<text x="812" y="173" fill="#b9b4a3" font-size="14" text-anchor="end">14.890 su 14.890</text>
+<text x="28" y="217" fill="#f3f0e7" font-size="15">Modelli 3D</text>
+<rect x="300" y="205" width="260" height="14" rx="4" fill="#3a382f"/>
+<rect x="300" y="205" width="259.1" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="217" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">99,6%</text>
+<text x="812" y="217" fill="#b9b4a3" font-size="14" text-anchor="end">819 su 822</text>
+<text x="28" y="261" fill="#f3f0e7" font-size="15">Chiamate degli script coperte</text>
+<rect x="300" y="249" width="260" height="14" rx="4" fill="#3a382f"/>
+<rect x="300" y="249" width="164.9" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="261" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">63,4%</text>
+<text x="812" y="261" fill="#b9b4a3" font-size="14" text-anchor="end">33.738 su 53.182</text>
+<text x="28" y="305" fill="#f3f0e7" font-size="15">Funzioni del gioco riscritte</text>
+<rect x="300" y="293" width="260" height="14" rx="4" fill="#3a382f"/>
+<rect x="300" y="293" width="13.2" height="14" rx="4" fill="#d9a93a"/>
+<text x="634" y="305" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">5,0%</text>
+<text x="812" y="305" fill="#b9b4a3" font-size="14" text-anchor="end">56 su 1.106</text>
+<text x="28" y="349" fill="#f3f0e7" font-size="15">Fisica, regole e IA della creatura</text>
+<rect x="300" y="337" width="260" height="14" rx="4" fill="#3a382f"/>
+<text x="634" y="349" fill="#f3f0e7" font-size="15" font-weight="600" text-anchor="end">0%</text>
+<text x="812" y="349" fill="#b9b4a3" font-size="14" text-anchor="end">da iniziare</text>
+</svg>

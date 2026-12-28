@@ -11,6 +11,7 @@ mod fixture;
 mod hand;
 mod objectives;
 mod sound;
+mod steer;
 mod thing;
 
 pub use advisor::{Act as AdvisorAct, Advisor, Advisors, Aim};
@@ -28,6 +29,7 @@ pub use objectives::{Entry, Objectives};
 pub use sound::Sound;
 use sound::Sounds;
 use std::collections::{BTreeMap, HashMap};
+pub use steer::{Freedom, Motion, Steering, Take, ACT, MOVE, TURN};
 use thing::{Act, Walk};
 pub use thing::{ClipInfo, Effect, Thing};
 
@@ -77,6 +79,9 @@ pub struct World {
     /// Icone sopra gli oggetti: numero dell'icona e oggetto.
     icons: BTreeMap<u32, u32>,
     pub hand: Hand,
+    pub steering: Steering,
+    /// Dimostrazioni della mano, per nome in minuscolo.
+    pub demos: HashMap<String, Vec<Take>>,
     pub objectives: Objectives,
     /// Gli script possono nascondere l'elenco, o mostrarlo anche nelle scene.
     pub(crate) objectives_shown: bool,
@@ -134,6 +139,8 @@ impl World {
             taken: Vec::new(),
             icons: BTreeMap::new(),
             hand: Hand::default(),
+            steering: Steering::default(),
+            demos: HashMap::new(),
             objectives: Objectives::default(),
             objectives_shown: true,
             objectives_in_scenes: false,
@@ -222,6 +229,7 @@ impl World {
             self.focus.advance(dt);
         }
         self.follow(dt);
+        self.demonstrate(dt);
     }
 
     /// Porta la telecamera sugli oggetti che segue, se esistono ancora.
@@ -525,8 +533,10 @@ impl Host for World {
                 }
             }
             "GET_DISTANCE" => {
+                // Conta solo la distanza in pianta: in `HT_Panning_LeftRight` la telecamera deve
+                // arrivare a meno di 19,6 da frecce posate a terra, ma vola 20 più in alto.
                 let (a, b) = (s.pop_vector(), s.pop_vector());
-                s.push(Value::float(distance(a, b)));
+                s.push(Value::float((a[0] - b[0]).hypot(a[2] - b[2])));
             }
             "THING_PLAY_ANIM_STRING" => {
                 let (_blend, _flag, loops) = (number(s), s.pop(), number(s));
@@ -576,6 +586,12 @@ impl Host for World {
                         c.toward = (n.name == "SET_FOCUS")
                             .then(|| std::mem::replace(&mut t.facing, before));
                     }
+                }
+            }
+            "RELEASE_OBJECT_FOCUS" => {
+                let creature = self.things.get_mut(&s.pop().bits);
+                if let Some(c) = creature.and_then(|t| t.creature.as_mut()) {
+                    c.toward = None;
                 }
             }
             "THING_PLAY_ANIM" => {
@@ -899,6 +915,8 @@ impl Host for World {
                     }
                 }
             }
+            // Un consigliere è pronto quando nessuno sta parlando.
+            "IS_SPIRIT_READY" => s.push(Value::bool(self.sounds.line().is_none())),
             "SPIRIT_EJECT" | "SPIRIT_APPEAR" => self.advisors.enter(s.pop().bits),
             "SPIRIT_HOME" | "SPIRIT_DISAPPEAR" => self.advisors.leave(s.pop().bits),
             "SPIRIT_POINT_POS" => {
@@ -935,9 +953,12 @@ impl Host for World {
             }
             "GET_TOTAL_STATISTIC" => match s.pop().bits {
                 54 => s.push(Value::float(self.hand.taps as f32)),
-                _ => {
-                    *self.missing.entry(id).or_default() += 1;
-                    s.push(Value::float(0.0));
+                number => {
+                    let total = self.steering.total(number);
+                    if total.is_none() {
+                        *self.missing.entry(id).or_default() += 1;
+                    }
+                    s.push(Value::float(total.unwrap_or(0.0)));
                 }
             },
             "GET_HAND_STATE" => {
@@ -1083,6 +1104,25 @@ impl Host for World {
             "SET_BINDABLE_HAND_ICON_TYPE" => {
                 let (style, action) = (s.pop().bits, s.pop().bits);
                 self.hand.icon = (action, style);
+            }
+            "GET_BINDABLE_ACTION_BEING_PERFORMED" => {
+                let action = s.pop().bits;
+                s.push(Value::bool(self.hand.action == Some(action)));
+            }
+            "SET_INTERFACE_INTERACTION" => self.steering.mode = s.pop().bits,
+            "PLAY HAND DEMO" => {
+                // Gli ultimi due valori sono sempre zero.
+                s.pop();
+                s.pop();
+                let name = self.text(s.pop().bits);
+                self.steering.demo = Some((name, 0.0));
+            }
+            // Gli script aspettano che diventi vero dopo averla avviata: vuol dire "finita".
+            "IS_PLAYING_HAND_DEMO" => s.push(Value::bool(self.steering.demo.is_none())),
+            "GET_CAMERA_ALTITUDE" => {
+                let [x, y, z] = self.eye.value();
+                let ground = self.ground.as_ref().map_or(0.0, |g| g(x, z));
+                s.push(Value::float(y - ground.max(self.water)));
             }
             "SET_ID_MOVEABLE" => {
                 let (id, allowed) = (s.pop().bits, s.pop().bits != 0);

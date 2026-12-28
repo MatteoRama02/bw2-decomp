@@ -7,6 +7,7 @@ use crate::{
     render::{Extras, Renderer},
     scene::Scene,
     solids::Solids,
+    steer::{Grip, Steer},
     Result,
 };
 use bw2_formats::terrain::Terrain;
@@ -14,10 +15,11 @@ use glam::Vec3;
 use std::{collections::HashSet, rc::Rc, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
-    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
+    dpi::PhysicalPosition,
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowId},
+    window::{CursorGrabMode, Window, WindowId},
 };
 
 struct Gpu {
@@ -37,7 +39,11 @@ struct App {
     gpu: Option<Gpu>,
     camera: Camera,
     keys: HashSet<KeyCode>,
-    dragging: bool,
+    steer: Steer,
+    /// Dove si trovava il puntatore quando si è cominciato a girare.
+    parked: Option<PhysicalPosition<f64>>,
+    /// Posizione del puntatore, in punti dello schermo.
+    cursor: Option<PhysicalPosition<f64>>,
     hand: Hand,
     ground: Rc<Terrain>,
     water: f32,
@@ -51,7 +57,8 @@ struct App {
 pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
     let (show, audio) = play.map_or((None, None), |(show, audio)| (Some(show), audio));
     println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, Esc per uscire");
-    println!("Trascina il terreno (o usa il tasto destro) per guardare intorno");
+    println!("Trascina il terreno per spostarti, la rotellina avvicina e allontana");
+    println!("Trascina con il tasto centrale o destro per girare attorno a un punto");
     println!("Tieni premuto su un albero, una roccia o una persona per afferrare; lascia in movimento per lanciare");
     let hand = Hand::new(&scene.batches);
     let solids = Solids::new(&scene.batches, movable);
@@ -66,7 +73,9 @@ pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
         extras: Extras::default(),
         gpu: None,
         keys: HashSet::new(),
-        dragging: false,
+        steer: Steer::default(),
+        parked: None,
+        cursor: None,
         hand,
         ground,
         water,
@@ -128,22 +137,43 @@ impl App {
             self.fly(dt);
         }
         let idle = self.show.as_ref().is_some_and(|s| !s.lends_hand());
+        let shown = self.show.as_ref().and_then(Show::demonstration);
+        if filmed {
+            self.pivot(false);
+            self.steer = Steer::default();
+        }
         let Some(g) = &mut self.gpu else {
             return Ok(());
         };
         let aspect = g.config.width as f32 / g.config.height as f32;
-        let ray = self.pointer.filter(|_| !idle && !self.dragging);
         let height = |x, z| self.ground.elevation_at(x, z);
+        let land = Land {
+            height: &height,
+            water: self.water,
+            solids: &self.solids,
+        };
+        let pointer = self.pointer.filter(|_| !idle);
+        let mut ray = pointer.map(|p| self.camera.ray(p, aspect));
+        if !filmed {
+            let world = self.show.as_mut().map(Show::world);
+            self.steer.advance(dt, &mut self.camera, ray, &land, world);
+            ray = pointer.map(|p| self.camera.ray(p, aspect));
+        }
+        // La mano può essere ferma su un punto, o mostrare come si fa.
+        if let Some(at) = shown.or(self.steer.anchor()) {
+            ray = Some((at - self.camera.eye).normalize_or(self.camera.forward()));
+        }
+        let world = self.show.as_mut().map(Show::world);
+        self.hand.steering = match (&world, shown) {
+            (Some(w), Some(_)) => w.hand.action,
+            _ => self.steer.action(),
+        };
         self.hand.advance(
             dt,
-            ray.map(|p| (self.camera.eye, self.camera.ray(p, aspect))),
-            &Land {
-                height: &height,
-                water: self.water,
-                solids: &self.solids,
-            },
+            ray.map(|r| (self.camera.eye, r)),
+            &land,
             &mut self.extras.figures,
-            self.show.as_mut().map(Show::world),
+            world,
             &|m| g.renderer.bounds(m),
         );
         let world = self.show.as_mut().map(Show::world);
@@ -194,9 +224,28 @@ impl App {
         self.camera.eye += direction * 120.0 * fast * dt;
     }
 
+    /// Dove il puntatore tocca il terreno.
+    fn touched(&self) -> Option<Vec3> {
+        let g = self.gpu.as_ref()?;
+        let aspect = g.config.width as f32 / g.config.height as f32;
+        let height = |x, z| self.ground.elevation_at(x, z);
+        let land = Land {
+            height: &height,
+            water: self.water,
+            solids: &self.solids,
+        };
+        land.hit(self.camera.eye, self.camera.ray(self.pointer?, aspect))
+    }
+
+    fn camera_free(&self) -> bool {
+        self.show.as_ref().is_none_or(|s| !s.holds_camera())
+    }
+
     fn press(&mut self, state: ElementState) {
         if state == ElementState::Released {
-            self.dragging = false;
+            if !self.steer.turning() {
+                self.steer.release();
+            }
             let height = |x, z| self.ground.elevation_at(x, z);
             self.hand.release(&Land {
                 height: &height,
@@ -206,7 +255,33 @@ impl App {
         } else if let Some(g) = &mut self.gpu {
             let world = self.show.as_mut().map(Show::world);
             let bounds = |m: &str| g.renderer.bounds(m);
-            self.dragging = !self.hand.grab(&self.extras.figures, world, &bounds);
+            let held = self.hand.grab(&self.extras.figures, world, &bounds);
+            if !held && self.camera_free() && !self.steer.turning() {
+                self.steer.hold(Grip::Land, self.touched());
+            }
+        }
+        self.wake();
+    }
+
+    /// Comincia o smette di girare attorno al punto indicato. Il puntatore intanto resta fermo:
+    /// dove il sistema non lo permette, torna al suo posto alla fine.
+    fn pivot(&mut self, start: bool) {
+        if start && self.camera_free() {
+            self.steer.hold(Grip::Pivot, self.touched());
+        } else if !start && self.steer.turning() {
+            self.steer.release();
+        }
+        let turning = self.steer.turning();
+        if let Some(g) = &self.gpu {
+            if turning && self.parked.is_none() {
+                self.parked = self.cursor;
+                if g.window.set_cursor_grab(CursorGrabMode::Locked).is_err() {
+                    let _ = g.window.set_cursor_grab(CursorGrabMode::Confined);
+                }
+            } else if let (false, Some(at)) = (turning, self.parked.take()) {
+                let _ = g.window.set_cursor_grab(CursorGrabMode::None);
+                let _ = g.window.set_cursor_position(at);
+            }
         }
         self.wake();
     }
@@ -239,7 +314,7 @@ impl App {
         g.queue.submit([encoder.finish()]);
         frame.present();
         // Si ridisegna solo quando serve: da fermi il consumo è quasi nullo.
-        if !self.keys.is_empty() || self.show.is_some() || self.hand.busy() {
+        if !self.keys.is_empty() || self.show.is_some() || self.hand.busy() || self.steer.busy() {
             g.window.request_redraw();
         }
         Ok(())
@@ -276,6 +351,7 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.keys.clear();
                 self.press(ElementState::Released);
+                self.pivot(false);
             }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 if let Some(g) = &mut self.gpu {
@@ -290,11 +366,22 @@ impl ApplicationHandler for App {
                 ..
             } => self.press(state),
             WindowEvent::MouseInput {
-                button: MouseButton::Right,
+                button: MouseButton::Right | MouseButton::Middle,
                 state,
                 ..
-            } => self.dragging = state == ElementState::Pressed,
+            } => self.pivot(state == ElementState::Pressed),
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.steer.scroll(match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    // Il trackpad scorre in punti.
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                });
+                self.wake();
+            }
+            // Mentre si gira la mano resta dov'è.
+            WindowEvent::CursorMoved { .. } if self.steer.turning() => {}
             WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some(position);
                 if let Some(g) = &self.gpu {
                     let (w, h) = (g.config.width as f32, g.config.height as f32);
                     let (x, y) = (position.x as f32 / w, position.y as f32 / h);
@@ -333,8 +420,19 @@ impl ApplicationHandler for App {
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if let (true, DeviceEvent::MouseMotion { delta: (x, y) }) = (self.dragging, event) {
-            self.camera.turn(x as f32 * 0.003, -y as f32 * 0.003);
+        let DeviceEvent::MouseMotion { delta: (x, y) } = event else {
+            return;
+        };
+        if self.steer.turning() {
+            let height = |x, z| self.ground.elevation_at(x, z);
+            let land = Land {
+                height: &height,
+                water: self.water,
+                solids: &self.solids,
+            };
+            let world = self.show.as_mut().map(Show::world);
+            let delta = (x as f32, y as f32);
+            self.steer.drag(&mut self.camera, delta, &land, world);
             self.wake();
         }
     }

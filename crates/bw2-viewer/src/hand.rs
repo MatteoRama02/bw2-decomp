@@ -101,6 +101,8 @@ pub struct Hand {
     grip: Vec3,
     /// Gesto che va mostrato fino in fondo, e quando finisce.
     parting: Option<(&'static str, f32)>,
+    /// Comando della telecamera in corso.
+    pub steering: Option<u32>,
     pub taken: Vec<Taken>,
 }
 
@@ -225,6 +227,7 @@ impl Hand {
             shown: 0.0,
             grip: Vec3::ZERO,
             parting: None,
+            steering: None,
             taken: Vec::new(),
         }
     }
@@ -579,6 +582,7 @@ impl Hand {
             w.hand.position = self.point.into();
             w.hand.over = self.over.and_then(|t| self.thing(t));
             w.hand.held = self.held.and_then(|i| self.loose[i].thing);
+            w.hand.action = self.held.map(|_| bw2_world::ACT).or(self.steering);
         }
         if let Some(w) = world.as_deref_mut() {
             self.launch(figures, w, bounds);
@@ -596,7 +600,13 @@ impl Hand {
         };
         self.parting = self.parting.filter(|p| p.1 > self.clock);
         let held = self.held.map(|i| self.loose[i].kind);
+        let steering = match self.steering {
+            Some(bw2_world::MOVE) => Some("camera_grip"),
+            Some(bw2_world::TURN) => Some("camera_rotate"),
+            _ => None,
+        };
         let clip = match (held, self.parting, self.over) {
+            (None, ..) if steering.is_some() => steering.unwrap_or_default(),
             (Some(Kind::Tree), ..) => "standard_hold_side",
             (Some(_), ..) => "standard_hold_above",
             (None, Some((clip, _)), _) => clip,

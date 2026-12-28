@@ -863,3 +863,66 @@ fn a_shared_camera_leaves_the_hand_free() {
     call(&mut w, 154, &[]);
     assert!(w.camera_taken && !w.camera_shared);
 }
+
+#[test]
+fn distance_ignores_height() {
+    let mut w = world();
+    let d = call(&mut w, 149, &[0.0, 50.0, 0.0, 3.0, -7.0, 4.0]).pop();
+    assert_eq!(d, Value::float(5.0));
+}
+
+#[test]
+fn lessons_watch_what_the_player_does_with_the_camera() {
+    let mut w = world();
+    let doing = |w: &mut World| integers(w, 1060, &[12], &[]).pop() == Value::bool(true);
+    assert!(!doing(&mut w));
+    w.hand.action = Some(bw2_world::TURN);
+    assert!(doing(&mut w));
+
+    integers(&mut w, 186, &[3], &[]);
+    let free = w.steering.freedom();
+    assert!(free.turn && !free.tilt && !free.zoom && !free.sideways);
+    integers(&mut w, 186, &[0], &[]);
+    assert!(w.steering.freedom().zoom);
+
+    let total = |w: &mut World, n| integers(w, 876, &[n], &[]).pop();
+    // Un tremito non conta, e i due versi si contano a parte.
+    w.steered(bw2_world::Motion::Turn(-0.01));
+    assert_eq!(total(&mut w, 277), Value::float(0.0));
+    w.steered(bw2_world::Motion::Turn(-0.2));
+    assert_eq!(total(&mut w, 277), Value::float(2.0));
+    assert_eq!(total(&mut w, 278), Value::float(0.0));
+    w.steered(bw2_world::Motion::Zoom(-3.0));
+    assert_eq!(total(&mut w, 274), Value::float(3.0));
+    w.ground = Some(Box::new(|_, _| 4.0));
+    w.look([0.0, 10.0, 0.0], [0.0; 3]);
+    assert_eq!(call(&mut w, 875, &[]).pop(), Value::float(6.0));
+}
+
+#[test]
+fn a_demonstration_moves_hand_and_camera_then_ends() {
+    let mut w = world();
+    let take = |time, x| bw2_world::Take {
+        time,
+        hand: [x, 0.0, 0.0],
+        eye: [x, 9.0, 0.0],
+        focus: [x, 0.0, 9.0],
+    };
+    // Il nome vuoto è quello che si legge senza i testi del programma.
+    w.demos
+        .insert(String::new(), vec![take(0.0, 0.0), take(1.0, 8.0)]);
+    let done = |w: &mut World| call(w, 366, &[]).pop() == Value::bool(true);
+    integers(&mut w, 365, &[0, 0, 0], &[]);
+    w.advance(0.5);
+    assert!(!done(&mut w));
+    assert_eq!(w.demonstration(), Some([4.0, 0.0, 0.0]));
+    assert_eq!(w.view().eye, [4.0, 9.0, 0.0]);
+    assert_eq!(w.hand.action, Some(bw2_world::MOVE));
+    w.advance(1.0);
+    assert!(done(&mut w) && w.demonstration().is_none() && w.hand.action.is_none());
+    // Senza la registrazione la lezione prosegue.
+    w.demos.clear();
+    integers(&mut w, 365, &[0, 0, 0], &[]);
+    w.advance(0.1);
+    assert!(done(&mut w));
+}

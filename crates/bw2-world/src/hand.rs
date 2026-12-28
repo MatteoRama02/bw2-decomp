@@ -29,6 +29,8 @@ pub struct Hand {
     pub(crate) icon_shown: bool,
     /// Comando indicato dall'icona e variante.
     pub(crate) icon: (u32, u32),
+    /// Comando che chi gioca sta usando.
+    pub action: Option<u32>,
 }
 
 impl Hand {
@@ -36,9 +38,9 @@ impl Hand {
         self.clicked = Some(id);
     }
 
-    /// Uno script suggerisce di premere il tasto con cui si afferra.
-    pub fn suggests_press(&self) -> bool {
-        self.icon_shown && self.icon == (1, 0)
+    /// Comando che uno script suggerisce, e la sua variante.
+    pub fn hint(&self) -> Option<(u32, u32)> {
+        self.icon_shown.then_some(self.icon)
     }
 }
 

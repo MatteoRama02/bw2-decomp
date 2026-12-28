@@ -70,6 +70,8 @@ pub struct Scene {
     pub acts: String,
     /// Elenco delle animazioni delle creature.
     pub moves: String,
+    /// Dimostrazioni della mano, per nome in minuscolo.
+    pub demos: HashMap<String, Vec<bw2_formats::demo::Frame>>,
     /// Effetti visivi e archivio delle loro texture.
     pub effects: Option<Effects>,
     /// Edifici, alberi e campi che gli script possono cercare.
@@ -164,6 +166,7 @@ impl Scene {
             font: None,
             acts: String::new(),
             moves: String::new(),
+            demos: HashMap::new(),
             effects: None,
             fixtures: Vec::new(),
             effect_files: None,
@@ -227,6 +230,25 @@ impl Scene {
             |name| read(name).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
         self.acts = list("advspec1.txt");
         self.moves = list("ctrspec29.txt");
+        // Senza dimostrazioni le lezioni si fanno lo stesso.
+        for entry in std::fs::read_dir(data.join("HandDemo"))
+            .into_iter()
+            .flatten()
+        {
+            let path = entry?.path();
+            let name = path.file_stem().map(|n| n.to_string_lossy().to_lowercase());
+            if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("hnd"))
+            {
+                let name = name.unwrap_or_default();
+                // `TMGThrow` ha un formato diverso, ma nessuno script la chiede.
+                match bw2_formats::demo::parse(&std::fs::read(&path)?) {
+                    Ok(frames) => drop(self.demos.insert(name, frames)),
+                    Err(e) => eprintln!("{name}: {e}"),
+                }
+            }
+        }
         self.font = match (read("f1.met"), read("f1.fnt")) {
             (Ok(metrics), Ok(drawings)) => Some(Font::parse(&metrics, &drawings)?),
             // Senza il carattere restano voci e testo nel terminale.

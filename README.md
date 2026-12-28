@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 78,6%, funzioni riscritte 13,8%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 78,8%, funzioni riscritte 14,4%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 153 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 160 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano gli eserciti |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -77,7 +77,7 @@ cargo build --release
 
 Gli script `.chl` si trovano in `Scripts/BW2`, l'archivio in `Data` e i terreni in `Data/landscape/BW2`, nella cartella del gioco installato.
 
-Nel visualizzatore: WASD per muoversi, Q ed E per scendere e salire, Maiusc per accelerare, Esc per uscire. Trascinando il terreno, o con il tasto destro, si guarda intorno. Tenendo premuto su un albero, una roccia, una persona o un animale la mano lo afferra: con la mano ferma lo posa, in movimento lo lancia. Usa Metal su macOS e Direct3D 12 o Vulkan su Windows.
+Nel visualizzatore: WASD per muoversi, Q ed E per scendere e salire, Maiusc per accelerare, Esc per uscire. Trascinando il terreno ci si sposta, con il tasto centrale o destro si gira attorno al punto indicato e la rotellina avvicina e allontana, come nel gioco. Tenendo premuto su un albero, una roccia, una persona o un animale la mano lo afferra: con la mano ferma lo posa, in movimento lo lancia. Usa Metal su macOS e Direct3D 12 o Vulkan su Windows.
 
 Per usare solo la libreria:
 
@@ -107,7 +107,7 @@ Punti aperti: l'opcode 47 compare 91 volte ma non ha nome né gestore nella libr
 
 Nomi, argomenti e risultati delle funzioni native vengono dalla documentazione della comunità, [openblack/bw2-modding](https://github.com/openblack/bw2-modding). Il bilancio della pila la conferma in modo indipendente: di 354 funzioni determinabili dagli script ne differiscono tre (15, 46 e 852), corrette in `natives.rs`. Cosa fa ogni funzione non è invece documentato: `bw2-world` lo ricostruisce da come la usano gli script. Curve della telecamera e durata delle battute sono quindi approssimazioni.
 
-Assi e campo visivo sono invece misurati. I file `Data/HandDemo/*.hnd` registrano come si usa la mano, un fotogramma ogni 124 byte: posizione della mano, puntatore sullo schermo, posizione e mira della telecamera. Confrontandoli si vede che il gioco usa assi sinistrorsi (guardando verso z, x sta a destra) e che i 70 gradi normali sono il campo visivo verticale: a telecamera ferma la scala orizzontale misurata sta fra 0,92 e 1,07, contro 1,07 atteso su 4:3 e 1,43 se fossero orizzontali.
+Assi e campo visivo sono invece misurati. I file `Data/HandDemo/*.hnd` registrano come si usa la mano, un fotogramma ogni 124 byte: posizione della mano, puntatore sullo schermo, posizione e mira della telecamera. Confrontandoli si vede che il gioco usa assi sinistrorsi (guardando verso z, x sta a destra) e che i 70 gradi normali sono il campo visivo verticale: nelle cinque registrazioni in cui la mano segue bene il puntatore a telecamera ferma, la scala orizzontale misurata sta fra 0,92 e 1,07, contro 1,07 atteso su 4:3 e 1,43 se fossero orizzontali.
 
 ## Archivio e terreni
 
@@ -169,6 +169,14 @@ I file `.cue` segnano istanti delle musiche in millesimi di secondo: gli script 
 ```
 
 ## Tutorial giocabili
+
+La lezione sulla telecamera si gioca per intero, subito dopo la scelta della creatura:
+
+```sh
+cargo run --release -p bw2-viewer -- Data/landscape/BW2/Land1.ter --play Scripts/BW2/Land1.chl Land1Tutorial
+```
+
+I consiglieri mostrano ogni comando con le registrazioni originali della mano, poi tocca a chi gioca: spostarsi, girare, inclinare, avvicinarsi. Chi sbaglia direzione viene riportato indietro. `SET_INTERFACE_INTERACTION` permette un movimento alla volta; il significato dei suoi numeri è ricavato da ciò che ogni esercizio insegna. Velocità di rotazione e zoom, e quanto movimento fa scattare i conteggi, sono scelti a occhio.
 
 ```sh
 ./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl Land1PickupTutorial,Land1VillagerTutorial

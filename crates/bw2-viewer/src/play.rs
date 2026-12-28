@@ -13,7 +13,7 @@ use crate::{
 };
 use bw2_formats::text::Line;
 use bw2_script::{native, Program};
-use bw2_world::{Game, Sound, Thing, World};
+use bw2_world::{Game, Sound, Take, Thing, World, ACT, MOVE, TURN};
 use std::collections::HashMap;
 
 /// Velocità con cui sono state disegnate le animazioni di passo e di corsa.
@@ -30,6 +30,43 @@ pub fn spoken(text: &str) -> String {
         !hidden
     };
     text.chars().filter(keep).collect()
+}
+
+/// Riquadro di `handicons.dds`, che ne ha quattro per quattro.
+const fn tile(column: u8, row: u8) -> [f32; 4] {
+    [column as f32 * 0.25, row as f32 * 0.25, 0.25, 0.25]
+}
+
+/// Mouse con il tasto sinistro acceso. Nel riquadro è acceso il destro: qui va specchiato.
+const PRESS: [f32; 4] = [0.5, 0.5, -0.25, 0.25];
+
+/// Mouse che mostra come si dà un comando.
+fn mouse(action: u32, now: f32) -> Option<[f32; 4]> {
+    // La rotellina è disegnata in quattro momenti.
+    let step = (now * 6.0) as u32 % 4;
+    match action {
+        MOVE | ACT => Some(PRESS),
+        ZOOM_IN => Some(tile(step as u8, 3)),
+        ZOOM_OUT => Some(tile(3 - step as u8, 3)),
+        TURN => Some(tile(3, 2)),
+        _ => None,
+    }
+}
+const ZOOM_IN: u32 = 2;
+const ZOOM_OUT: u32 = 3;
+
+/// Freccia verso cui trascinare, riconosciuta dalle battute che accompagnano ogni variante.
+fn arrow(action: u32, style: u32) -> Option<[f32; 4]> {
+    if !matches!(action, MOVE | TURN) {
+        return None;
+    }
+    match style {
+        1 | 5 => Some(tile(0, 0)),
+        2 => Some(tile(2, 0)),
+        3 | 6 => Some(tile(1, 0)),
+        4 => Some(tile(3, 0)),
+        _ => None,
+    }
 }
 
 pub struct Show {
@@ -65,6 +102,16 @@ impl Show {
             .collect();
         world.advisors.acts = stage::acts(&scene.acts, |name| names.get(name).copied());
         world.moves = stage::moves(&scene.moves);
+        for (name, frames) in &scene.demos {
+            let take = |f: &bw2_formats::demo::Frame| Take {
+                time: f.time,
+                hand: f.hand,
+                eye: f.eye,
+                focus: f.focus,
+            };
+            let takes = frames.iter().map(take).collect();
+            world.demos.insert(name.clone(), takes);
+        }
         world.sounds.lengths = library.lengths();
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
@@ -129,6 +176,11 @@ impl Show {
         !self.holds_camera() || self.game.world.camera_shared
     }
 
+    /// Punto toccato dalla mano mentre mostra un comando.
+    pub fn demonstration(&self) -> Option<glam::Vec3> {
+        self.game.world.demonstration().map(Into::into)
+    }
+
     pub fn look(&mut self, camera: &Camera) {
         self.game
             .world
@@ -180,34 +232,42 @@ impl Show {
         (!rows.is_empty()).then(|| rows.join("\n"))
     }
 
-    /// Mouse disegnato accanto alla mano, o sopra un oggetto, quando uno script suggerisce di
-    /// premere.
+    /// Mouse disegnato accanto alla mano, o sopra un oggetto, quando uno script suggerisce un
+    /// comando.
     fn hints(&self) -> Vec<Sprite> {
         let world = &self.game.world;
-        if world.camera_taken {
+        if world.camera_taken && world.demonstration().is_none() {
             return Vec::new();
         }
-        let hand = world.hand.suggests_press().then_some(world.hand.position);
-        let spots = hand.map(|p| (p, 5.0)).into_iter();
-        let spots = spots.chain(world.icons().map(|p| (p, 2.5)));
         let eye = world.view().eye.into();
-        let sprite = |(at, above): ([f32; 3], f32)| {
+        let mut out = Vec::new();
+        let mut add = |at: [f32; 3], above: f32, uv: [f32; 4]| {
             let at = glam::Vec3::from(at);
-            let size = at.distance(eye) * 0.035;
-            Sprite {
+            let size = at.distance(eye) * 0.045;
+            out.push(Sprite {
                 texture: "handicons.dds".into(),
                 centre: at + glam::Vec3::Y * size * above,
                 half: [size; 2],
                 angle: 0.0,
                 facing: Facing::Screen,
-                // Quattro per quattro riquadri. Il secondo della terza riga ha acceso il tasto
-                // destro: qui si afferra con il sinistro, quindi va specchiato.
-                uv: [0.5, 0.5, -0.25, 0.25],
+                uv,
                 colour: [1.0; 4],
                 blend: Blend::Over,
-            }
+            });
         };
-        spots.map(sprite).collect()
+        if let Some((action, style)) = world.hand.hint() {
+            let at = world.hand.position;
+            if let Some(uv) = mouse(action, world.now()) {
+                add(at, 5.0, uv);
+            }
+            if let Some(uv) = arrow(action, style) {
+                add(at, 7.0, uv);
+            }
+        }
+        for at in world.icons() {
+            add(at, 2.5, PRESS);
+        }
+        out
     }
 
     fn figures(&self) -> Vec<Figure> {

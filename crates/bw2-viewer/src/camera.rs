@@ -61,10 +61,6 @@ impl Camera {
         let half = (self.fov / 2.0).tan();
         (self.forward() + right * x * half * aspect + up * y * half).normalize()
     }
-    pub fn turn(&mut self, dx: f32, dy: f32) {
-        self.yaw += dx;
-        self.pitch = (self.pitch + dy).clamp(-1.5, 1.5);
-    }
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         Mat4::perspective_infinite_reverse_rh(self.fov, aspect, 0.5)
             * Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0))

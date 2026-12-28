@@ -14,6 +14,7 @@ mod scene;
 mod solids;
 mod sprites;
 mod stage;
+mod steer;
 mod subtitle;
 mod texture;
 mod window;
@@ -218,10 +219,25 @@ struct Move {
     seek: bool,
     /// Lascia mentre la mano si muove ancora.
     throw: bool,
+    /// Comando della telecamera, invece di prendere qualcosa.
+    steer: Option<Gesture>,
+}
+
+/// Quanti punti trascinare (o scatti di rotellina), e in quanti secondi.
+#[derive(Clone, Copy)]
+struct Gesture {
+    kind: char,
+    by: [f32; 2],
+    seconds: f32,
+    /// Il punto di partenza è sullo schermo, da -1 a 1, e non sull'isola.
+    screen: bool,
 }
 
 /// Mosse separate da spazi: `12:968,1508` è un clic, `40:967,1521>940,1540` prende e porta,
 /// `40:967,1521>>940,1540` prende e lancia, `40:~967,1521>940,1540` prende chi è più vicino.
+/// La telecamera si muove premendo su un punto e trascinando di tanti punti dello schermo:
+/// `40:p967,1521>-300,0/2` sposta il terreno per due secondi, `r` gira attorno, `z` usa la
+/// rotellina per il primo dei due numeri. Con `@` il punto è sullo schermo, da -1 a 1.
 fn moves(text: &str) -> Result<Vec<Move>> {
     let point = |t: &str| -> Result<[f32; 2]> {
         let (x, z) = t.split_once(',').ok_or("punto senza virgola")?;
@@ -229,6 +245,25 @@ fn moves(text: &str) -> Result<Vec<Move>> {
     };
     let one = |t: &str| {
         let (at, path) = t.split_once(':').ok_or("mossa senza istante")?;
+        if let Some(kind) = path.chars().next().filter(|c| "prz".contains(*c)) {
+            let (from, rest) = path[1..].split_once('>').ok_or("gesto senza misura")?;
+            let (by, seconds) = rest.split_once('/').unwrap_or((rest, "1.5"));
+            let steer = Gesture {
+                kind,
+                by: point(by)?,
+                seconds: seconds.parse()?,
+                screen: from.starts_with('@'),
+            };
+            let from = from.trim_start_matches('@');
+            return Ok(Move {
+                at: at.parse()?,
+                from: point(from)?,
+                to: point(from)?,
+                seek: false,
+                throw: false,
+                steer: Some(steer),
+            });
+        }
         let (from, to) = path.split_once('>').unwrap_or((path, path));
         Ok(Move {
             at: at.parse()?,
@@ -236,6 +271,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             seek: from.starts_with('~'),
             to: point(to.trim_start_matches(['>', '~']))?,
             throw: to.starts_with('>'),
+            steer: None,
         })
     };
     text.split_whitespace().map(one).collect()
@@ -256,6 +292,7 @@ fn rehearse(
     // Chi lancia dà un colpo più rapido.
     const FLICK: f32 = 0.6;
     const DT: f32 = 1.0 / 60.0;
+    const ASPECT: f32 = 16.0 / 9.0;
     let ground = scene.ground.clone();
     let solids = solids::Solids::new(&scene.batches, hand::movable);
     let mut hand = hand::Hand::new(&scene.batches);
@@ -271,11 +308,18 @@ fn rehearse(
         let eye = at + glam::Vec3::new(0.0, 30.0, 30.0);
         Camera::from_map([eye.x, eye.y, eye.z, at.x, at.y, at.z])
     };
+    // Con i comandi della telecamera si guarda da dove essa si trova, come nella finestra.
+    let steers = moves.iter().any(|m| m.steer.is_some());
+    let mut steer = steer::Steer::default();
     let mut free = watch(first);
+    if let (true, Some(c)) = (steers, scene.camera) {
+        free = Camera::from_map(c);
+    }
     let mut stage = Stage::new(scene)?;
     let mut frame = (free, Extras::default());
     let (mut said, mut listed) = (None, None);
     let mut found = [0.0; 2];
+    let mut start = [0.0; 2];
     for i in 0..(seconds / DT) as u32 {
         let now = i as f32 * DT;
         let filmed = show.holds_camera();
@@ -291,7 +335,9 @@ fn rehearse(
             turn.from = found;
         }
         if !filmed {
-            free = watch(&turn);
+            if !steers {
+                free = watch(&turn);
+            }
             show.look(&free);
         }
         show.advance(DT)?;
@@ -314,11 +360,66 @@ fn rehearse(
         } else {
             free.eye
         };
-        let ray = show.lends_hand().then(|| (eye, (aim - eye).normalize()));
+        let mut ray = show.lends_hand().then(|| (eye, (aim - eye).normalize()));
+        if show.holds_camera() {
+            free = frame.0;
+            steer = Default::default();
+        } else if let Some(g) = turn.steer {
+            let world = Some(show.world());
+            let (t, before) = (now - turn.at - PRESS, now - DT - turn.at - PRESS);
+            let mut pointer = if g.screen {
+                free.ray(turn.from, ASPECT)
+            } else {
+                (aim - free.eye).normalize()
+            };
+            if (0.0..g.seconds).contains(&t) {
+                if before < 0.0 {
+                    let grip = match g.kind {
+                        'p' => Some(steer::Grip::Land),
+                        'r' => Some(steer::Grip::Pivot),
+                        _ => None,
+                    };
+                    if let Some(grip) = grip {
+                        steer.hold(grip, land.hit(free.eye, pointer));
+                    }
+                    let at = free.matrix(ASPECT).project_point3(free.eye + pointer);
+                    start = [at.x, at.y];
+                    println!(
+                        "{now:6.1}  comando {} da {:.1?}",
+                        g.kind,
+                        free.eye.to_array()
+                    );
+                }
+                let part = DT / g.seconds;
+                match g.kind {
+                    'p' => {
+                        // Mezzo schermo è alto 360 punti.
+                        let k = t / g.seconds;
+                        let x = start[0] + g.by[0] * k / 360.0 / ASPECT;
+                        pointer = free.ray([x, start[1] - g.by[1] * k / 360.0], ASPECT);
+                    }
+                    'r' => {
+                        let by = (g.by[0] * part, g.by[1] * part);
+                        steer.drag(&mut free, by, &land, world);
+                    }
+                    _ => steer.scroll(g.by[0] * part),
+                }
+            } else if t >= g.seconds {
+                steer.release();
+            }
+            steer.advance(DT, &mut free, Some(pointer), &land, Some(show.world()));
+            let at = steer.anchor().map(|at| (at - free.eye).normalize());
+            ray = Some((free.eye, at.unwrap_or(pointer)));
+        }
+        hand.steering = steer.action();
+        if let Some(at) = show.demonstration() {
+            ray = Some((frame.0.eye, (at - frame.0.eye).normalize()));
+            hand.steering = show.world().hand.action;
+        }
         let bounds = |m: &str| stage.renderer.bounds(m);
         let world = Some(show.world());
         hand.advance(DT, ray, &land, &mut frame.1.figures, world, &bounds);
-        for m in moves {
+        for m in moves.iter().filter(|m| m.steer.is_none()) {
             let passes = |t: f32| now < m.at + t && now + DT >= m.at + t;
             if passes(PRESS) {
                 let held = hand.grab(&frame.1.figures, Some(show.world()), &bounds);

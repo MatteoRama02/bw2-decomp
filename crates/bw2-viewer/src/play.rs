@@ -8,11 +8,13 @@ use crate::{
     effects::{Blend, Facing, Sprite, Theatre},
     render::Extras,
     scene::Scene,
+    stage::{self, Stage},
     Result,
 };
 use bw2_formats::text::Line;
 use bw2_script::{native, Program};
 use bw2_world::{Game, Sound, Thing, World};
+use std::collections::HashMap;
 
 /// Velocità con cui sono state disegnate le animazioni di passo e di corsa.
 const WALK_SPEED: f32 = 1.4;
@@ -34,6 +36,7 @@ pub struct Show {
     game: Game<'static>,
     lines: Vec<Line>,
     theatre: Option<Theatre>,
+    stage: Stage,
 }
 
 impl Show {
@@ -48,6 +51,19 @@ impl Show {
         if !library.lines.is_empty() {
             world.sounds.lines = library.line_seconds();
         }
+        let speaker = |l: &Line| match l.speaker.as_str() {
+            "GOOD_ADVISOR" => 1,
+            "EVIL_ADVISOR" => 2,
+            _ => 0,
+        };
+        world.advisors.speakers = library.lines.iter().map(speaker).collect();
+        let names: HashMap<&str, usize> = library
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.name.as_str(), i))
+            .collect();
+        world.advisors.acts = stage::acts(&scene.acts, |name| names.get(name).copied());
         world.sounds.lengths = library.lengths();
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
@@ -76,6 +92,7 @@ impl Show {
             game,
             lines,
             theatre,
+            stage: Stage::default(),
         })
     }
 
@@ -84,6 +101,7 @@ impl Show {
         if let Some(t) = &mut self.theatre {
             t.advance(dt, self.game.world.things());
         }
+        self.stage.advance(dt, &self.game.world);
         Ok(())
     }
 
@@ -115,15 +133,19 @@ impl Show {
         let world = &self.game.world;
         let mut sprites = self.theatre.as_ref().map_or(Vec::new(), Theatre::sprites);
         sprites.extend(self.hints());
+        let camera = Camera::from_view(world.view());
+        let mut figures = self.figures();
+        let seconds = |clip: &str| Some(world.clips.get(clip)?.seconds);
+        figures.extend(self.stage.figures(world, &camera, seconds));
         let extras = Extras {
             fade: world.fade(),
             widescreen: world.widescreen,
-            figures: self.figures(),
+            figures,
             subtitle: self.subtitle(),
             list: self.list(),
             sprites,
         };
-        (Camera::from_view(world.view()), extras)
+        (camera, extras)
     }
 
     fn subtitle(&self) -> Option<String> {

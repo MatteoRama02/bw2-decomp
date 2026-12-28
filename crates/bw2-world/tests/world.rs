@@ -1,5 +1,5 @@
 use bw2_script::vm::{Host, Stack, Value};
-use bw2_world::{progress, ClipInfo, Fixture, Sound, World};
+use bw2_world::{progress, AdvisorAct, Aim, ClipInfo, Fixture, Sound, World};
 
 fn call(w: &mut World, id: u32, arguments: &[f32]) -> Stack {
     let mut s = Stack::default();
@@ -704,4 +704,51 @@ fn objective_texts_can_hold_a_number() {
     }
     named(&mut w, "RESET_OBJECTIVE", &[float(0.0), int(81)]);
     assert!(w.visible_objectives().is_empty());
+}
+
+#[test]
+fn advisors_enter_point_act_and_leave() {
+    let mut w = world();
+    let (int, float) = (Value::int, Value::float);
+    w.advisors.speakers = vec![1, 2, 0];
+    let act = |clip: &str| AdvisorAct {
+        clip: clip.into(),
+        lines: vec![1, 0],
+    };
+    w.advisors.acts = vec![act("scena_g"), act("scena_e")];
+    w.sounds.lines = vec![1.0; 3];
+    named(&mut w, "SPIRIT_EJECT", &[int(2)]);
+    assert!(w.advisors.both[1].on_stage && !w.advisors.both[0].on_stage);
+    let place = [int(1), float(7.0), float(8.0), float(9.0), int(0)];
+    named(&mut w, "SPIRIT_POINT_POS", &place);
+    let good = &w.advisors.both[0];
+    assert!(good.on_stage && good.aim == Some(Aim::Place([7.0, 8.0, 9.0])));
+
+    named(&mut w, "STOP_POINTING", &[int(1)]);
+    named(&mut w, "FLY_SPIRIT", &[int(1), float(0.8), float(0.2)]);
+    let good = &w.advisors.both[0];
+    assert!(good.aim.is_none() && good.spot == Some([0.8, 0.2]));
+
+    // Recitano insieme: le battute si dicono una volta sola, nell'ordine della scena.
+    for (who, scene) in [(2, 1), (1, 0)] {
+        let scene = [int(who), float(0.25), float(0.75), int(scene), float(1.0)];
+        named(&mut w, "PLAY_SPIRIT_ANIM", &scene);
+    }
+    assert_eq!(w.advisors.both[1].act, Some((1, w.now(), [0.25, 0.75])));
+    for line in [Some(1), Some(0), None] {
+        assert_eq!(w.sounds.line(), line);
+        w.advance(1.01);
+    }
+    for (who, line, speaks) in [(1, 0, true), (2, 0, false), (2, 1, true), (1, 9, false)] {
+        let answer = named(&mut w, "SPIRIT_SPEAKS", &[int(who), int(line)]).pop();
+        assert_eq!(answer, Value::bool(speaks));
+    }
+    // Numeri fuori posto non fanno danni.
+    named(&mut w, "SPIRIT_EJECT", &[int(0)]);
+    let nothing = [int(9), float(0.5), float(0.5), int(99), float(1.0)];
+    named(&mut w, "PLAY_SPIRIT_ANIM", &nothing);
+    named(&mut w, "SPIRIT_HOME", &[int(1)]);
+    assert!(!w.advisors.both[0].on_stage && w.advisors.both[0].aim.is_none());
+    named(&mut w, "END_DIALOGUE", &[]);
+    assert!(!w.advisors.both[1].on_stage);
 }

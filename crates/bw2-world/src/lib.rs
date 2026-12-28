@@ -4,6 +4,7 @@
 //! come le usano gli script. Quelle non ancora realizzate restituiscono zero e finiscono in
 //! [`World::missing`], così si vede sempre cosa manca.
 
+mod advisor;
 mod camera;
 mod fixture;
 mod hand;
@@ -11,6 +12,7 @@ mod objectives;
 mod sound;
 mod thing;
 
+pub use advisor::{Act as AdvisorAct, Advisor, Advisors, Aim};
 use bw2_script::{
     native,
     vm::{Fault, Host, Stack, Value, Vm, TURNS_PER_SECOND},
@@ -51,6 +53,7 @@ pub struct World {
     pub camera_taken: bool,
     dialogue_taken: bool,
     pub sounds: Sounds,
+    pub advisors: Advisors,
     clock: f32,
     /// Orologio di oggetti e personaggi, che può rallentare.
     motion: f32,
@@ -107,6 +110,7 @@ impl World {
             camera_taken: false,
             dialogue_taken: false,
             sounds: Sounds::default(),
+            advisors: Advisors::default(),
             clock: 0.0,
             motion: 0.0,
             speed: 1.0,
@@ -242,6 +246,11 @@ impl World {
                 _ => self.remove(id),
             }
         }
+    }
+
+    /// Secondi dall'inizio, a cui si riferiscono gli istanti delle scene.
+    pub fn now(&self) -> f32 {
+        self.clock
     }
 
     fn new_id(&mut self) -> Value {
@@ -394,7 +403,10 @@ impl Host for World {
                     true,
                 )));
             }
-            "END_DIALOGUE" => self.dialogue_taken = false,
+            "END_DIALOGUE" => {
+                self.dialogue_taken = false;
+                (1..=2).for_each(|n| self.advisors.leave(n));
+            }
             "RUN_TEXT" => {
                 let (_flag, _who, _mode) = (s.pop(), s.pop(), s.pop());
                 let line = s.pop().bits as usize;
@@ -798,6 +810,36 @@ impl Host for World {
                         });
                     }
                 }
+            }
+            "SPIRIT_EJECT" | "SPIRIT_APPEAR" => self.advisors.enter(s.pop().bits),
+            "SPIRIT_HOME" | "SPIRIT_DISAPPEAR" => self.advisors.leave(s.pop().bits),
+            "SPIRIT_POINT_POS" => {
+                s.pop();
+                let place = advisor::Aim::Place(s.pop_vector());
+                self.advisors.point(s.pop().bits, place);
+            }
+            "SPIRIT_POINT_GAME_THING" => {
+                s.pop();
+                let thing = advisor::Aim::Thing(s.pop().bits);
+                self.advisors.point(s.pop().bits, thing);
+            }
+            "STOP_POINTING" => self.advisors.stop_pointing(s.pop().bits),
+            "FLY_SPIRIT" => {
+                let (y, x) = (number(s), number(s));
+                self.advisors.fly(s.pop().bits, [x, y]);
+            }
+            "PLAY_SPIRIT_ANIM" => {
+                // L'ultimo valore è sempre 1.
+                s.pop();
+                let act = s.pop().bits as usize;
+                let (y, x) = (number(s), number(s));
+                let lines = self.advisors.play(s.pop().bits, act, [x, y], self.clock);
+                lines.into_iter().for_each(|l| self.sounds.say(l));
+            }
+            "SPIRIT_SPEAKS" => {
+                let line = s.pop().bits as usize;
+                let speaks = self.advisors.speaks(s.pop().bits, line);
+                s.push(Value::bool(speaks));
             }
             "RESET_OBJECTIVE" => {
                 self.objectives.reset(s.pop().bits);

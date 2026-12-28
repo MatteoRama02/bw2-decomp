@@ -66,6 +66,8 @@ pub struct Scene {
     pub studio: Option<Studio>,
     /// Carattere dei sottotitoli.
     pub font: Option<Font>,
+    /// Elenco delle scene dei consiglieri, com'è nel gioco.
+    pub acts: String,
     /// Effetti visivi e archivio delle loro texture.
     pub effects: Option<Effects>,
     /// Edifici, alberi e campi che gli script possono cercare.
@@ -158,6 +160,7 @@ impl Scene {
             camera: None,
             studio: None,
             font: None,
+            acts: String::new(),
             effects: None,
             fixtures: Vec::new(),
             effect_files: None,
@@ -217,6 +220,8 @@ impl Scene {
             }
             Err(e) => eprintln!("effetti visivi non caricati: {e}"),
         }
+        self.acts = read("advspec1.txt")
+            .map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
         self.font = match (read("f1.met"), read("f1.fnt")) {
             (Ok(metrics), Ok(drawings)) => Some(Font::parse(&metrics, &drawings)?),
             // Senza il carattere restano voci e testo nel terminale.

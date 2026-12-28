@@ -13,6 +13,7 @@ mod render;
 mod scene;
 mod solids;
 mod sprites;
+mod stage;
 mod subtitle;
 mod texture;
 mod window;

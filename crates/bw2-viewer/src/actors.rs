@@ -10,6 +10,7 @@ use crate::{
 use bw2_formats::{
     anim::{multiply, Library, Matrix, IDENTITY},
     archive::Archive,
+    creature,
     model::{Mesh, Model, Weights},
 };
 use bw2_world::ClipInfo;
@@ -68,7 +69,7 @@ pub struct Studio {
 
 impl Studio {
     pub fn load(data: &Path) -> Result<Self> {
-        let archive = Archive::open(File::open(data.join("Everything.stuff"))?)?;
+        let mut archive = Archive::open(File::open(data.join("Everything.stuff"))?)?;
         let index = by_name(&archive);
         let mut paths: Vec<_> = fs::read_dir(data.join("Art/binary_anim_libs"))?
             .filter_map(|e| Some(e.ok()?.path()))
@@ -79,6 +80,13 @@ impl Studio {
         for path in paths {
             let library = Library::parse(&fs::read(&path)?)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
+            for (i, c) in library.clips.iter().enumerate() {
+                clips.entry(c.name.clone()).or_insert((libraries.len(), i));
+            }
+            libraries.push(library);
+        }
+        for e in index.values().filter(|e| e.name.ends_with(".abn")) {
+            let library = creature::library(&archive.read(e)?)?;
             for (i, c) in library.clips.iter().enumerate() {
                 clips.entry(c.name.clone()).or_insert((libraries.len(), i));
             }
@@ -256,12 +264,21 @@ impl Actors {
         textures: &Textures,
         name: &str,
     ) -> Result<Skin> {
-        let entry = self
-            .studio
-            .index
-            .get(&format!("{name}.bwm"))
-            .ok_or("modello assente")?;
-        let model = Model::parse(&self.studio.archive.read(entry)?)?;
+        let Studio { archive, index, .. } = &mut self.studio;
+        let model = match index.get(&format!("{name}.csk")) {
+            Some(e) => {
+                let mut model = creature::model(&archive.read(e)?)?;
+                // Il file indica il nome comune alle immagini di colore, rilievo e lucentezza.
+                for m in &mut model.materials {
+                    m.diffuse = m.diffuse.to_lowercase().replace(".dds", "_base_d.dds");
+                }
+                model
+            }
+            None => {
+                let entry = index.get(&format!("{name}.bwm"));
+                Model::parse(&archive.read(entry.ok_or("modello assente")?)?)?
+            }
+        };
         // Un oggetto rigido è un modello con un osso solo.
         let rigid = model.skin.is_empty();
         let single = Weights {

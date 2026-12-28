@@ -20,6 +20,12 @@ pub const IDENTITY: Matrix = [
     [0.0, 0.0, 1.0, 0.0],
 ];
 
+pub(crate) const STILL: Matrix = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bone {
     pub name: String,
@@ -52,6 +58,11 @@ pub struct Clip {
 pub struct Library {
     pub bones: Vec<Bone>,
     pub clips: Vec<Clip>,
+    /// Dal modello allo spazio di ogni osso a riposo. Se c'è, i fotogrammi contengono la posa
+    /// intera di ogni osso rispetto al padre.
+    pub unrest: Vec<Matrix>,
+    /// Dagli assi delle animazioni a quelli del modello, per chi ha `unrest`.
+    pub upright: Matrix,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -104,7 +115,12 @@ impl Library {
         let clips = (0..count)
             .map(|i| Clip::parse(&r, index.saturating_add(i * ENTRY), bone_count))
             .collect::<Result<_, _>>()?;
-        Ok(Self { bones, clips })
+        Ok(Self {
+            bones,
+            clips,
+            unrest: Vec::new(),
+            upright: STILL,
+        })
     }
 
     /// Matrici che portano i vertici dalla posa di riposo a quella dell'istante `time`.
@@ -122,7 +138,10 @@ impl Library {
                     m = multiply(&matrix(&local[parent]), &m);
                     at = parent;
                 }
-                m
+                match self.unrest.get(i) {
+                    Some(rest) => multiply(&self.upright, &multiply(&m, rest)),
+                    None => m,
+                }
             })
             .collect()
     }
@@ -130,7 +149,14 @@ impl Library {
 
 impl Clip {
     fn parse(r: &Reader, entry: usize, bone_count: usize) -> Result<Self, Error> {
-        let start = r.u(entry.saturating_add(HEADER))?;
+        Self::at(r, r.u(entry.saturating_add(HEADER))?, bone_count)
+    }
+
+    pub(crate) fn read(bytes: &[u8], start: usize, bone_count: usize) -> Result<Self, Error> {
+        Self::at(&Reader(bytes), start, bone_count)
+    }
+
+    fn at(r: &Reader, start: usize, bone_count: usize) -> Result<Self, Error> {
         let head = r.bytes(start, HEADER)?;
         let u = |at| u32_at(head, at).map_or(0, |v| v as usize);
         let [rate, _duration, distance] = r.f(start + 104)?;
@@ -160,7 +186,7 @@ impl Clip {
         let size = (frames - 1).saturating_mul((rotating.len() + shifting.len()) * 6);
         let keys = r.bytes(shifts + bones * 12, size)?;
         Ok(Self {
-            name: fixed_name(&head[8..72]).to_lowercase(),
+            name: short_name(&fixed_name(&head[8..72])),
             rate,
             frames,
             distance,
@@ -234,6 +260,14 @@ impl Clip {
         }
         keys
     }
+}
+
+/// Toglie cartella ed estensione, che non tutti gli archivi hanno.
+fn short_name(name: &str) -> String {
+    let name = name.rsplit('/').next().unwrap_or_default();
+    let name = name.split('.').next().unwrap_or_default();
+    let clean = name.chars().filter(|c| !c.is_control());
+    clean.collect::<String>().to_lowercase()
 }
 
 fn matrix(k: &Key) -> Matrix {

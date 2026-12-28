@@ -70,3 +70,42 @@ fn container_and_terrain_reject_garbage() {
     assert!(Terrain::parse(b"LiOnHeAd").is_err());
     assert!(Terrain::parse(b"").is_err());
 }
+
+#[test]
+fn map_objects_and_units() {
+    use bw2_formats::map::{Map, Object};
+    let m = Map::parse("START_CAMERA_POS(1, 2, 3, 4, 5, 6)\r\nCREATE_TREE(0, \"10.5,20\", \"Big Palm Tree\", 0, 3.5, 0.9, 1.0)\r\n\
+        CREATE_NAMED_FEATURE(\"1,2\", \"M_Urn\", 1500, 1200, 0)\nCREATE_TREE(0, rotto\nCREATE_TREE(0, \"x\", \"Olive\", 0, 1, 1, 1)\nCREATE_BUILDING(0)");
+    let o = |model: &str, x, z, rotation, scale| Object {
+        model: model.into(),
+        x,
+        z,
+        rotation,
+        scale,
+    };
+    assert_eq!(
+        m.objects,
+        [
+            o("m_tree_bigpalm", 10.5, 20.0, 3.5, 0.9),
+            o("m_urn", 1.0, 2.0, 1.5, 1.2)
+        ]
+    );
+    assert_eq!(
+        (m.camera, m.unresolved),
+        (Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 1)
+    );
+}
+
+#[test]
+fn model_rejects_garbage() {
+    use bw2_formats::model::Model;
+    let mut b = b"LiOnHeAdMODEL".to_vec();
+    b.resize(40, 0);
+    b.extend(200u32.to_le_bytes());
+    b.resize(244, 0xff);
+    assert!(Model::parse(&b).is_err());
+    b[44..48].copy_from_slice(&0x2B00_B1E5u32.to_le_bytes());
+    b[48..52].copy_from_slice(&6u32.to_le_bytes());
+    b[176..180].copy_from_slice(&2u32.to_le_bytes());
+    assert!(Model::parse(&b).is_err());
+}

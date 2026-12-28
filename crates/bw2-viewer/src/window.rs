@@ -1,4 +1,4 @@
-use crate::{camera::Camera, mesh::Mesh, render::Renderer, Result};
+use crate::{camera::Camera, render::Renderer, scene::Scene, Result};
 use glam::Vec3;
 use std::{collections::HashSet, sync::Arc, time::Instant};
 use winit::{
@@ -19,7 +19,7 @@ struct Gpu {
 }
 
 struct App {
-    mesh: Option<Mesh>,
+    scene: Option<Scene>,
     gpu: Option<Gpu>,
     camera: Camera,
     keys: HashSet<KeyCode>,
@@ -28,11 +28,13 @@ struct App {
     error: Option<String>,
 }
 
-pub fn run(mesh: Mesh) -> Result<()> {
+pub fn run(scene: Scene) -> Result<()> {
     println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, trascina per guardare, Esc per uscire");
     let mut app = App {
-        camera: Camera::overview(mesh.size),
-        mesh: Some(mesh),
+        camera: scene
+            .camera
+            .map_or_else(|| Camera::overview(scene.terrain.size), Camera::from_map),
+        scene: Some(scene),
         gpu: None,
         keys: HashSet::new(),
         dragging: false,
@@ -43,7 +45,7 @@ pub fn run(mesh: Mesh) -> Result<()> {
     app.error.map_or(Ok(()), |e| Err(e.into()))
 }
 
-fn start(event_loop: &ActiveEventLoop, mesh: Mesh) -> Result<Gpu> {
+fn start(event_loop: &ActiveEventLoop, scene: Scene) -> Result<Gpu> {
     let attributes = Window::default_attributes()
         .with_title("bw2-viewer")
         .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
@@ -56,7 +58,8 @@ fn start(event_loop: &ActiveEventLoop, mesh: Mesh) -> Result<Gpu> {
         force_fallback_adapter: false,
     }))
     .ok_or("nessuna GPU disponibile")?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default(), None))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&crate::device_descriptor(&adapter), None))?;
     let size = window.inner_size();
     let mut config = surface
         .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -70,7 +73,7 @@ fn start(event_loop: &ActiveEventLoop, mesh: Mesh) -> Result<Gpu> {
         config.format = f;
     }
     surface.configure(&device, &config);
-    let renderer = Renderer::new(&device, config.format, mesh);
+    let renderer = Renderer::new(&device, &queue, config.format, scene);
     Ok(Gpu {
         window,
         surface,
@@ -95,7 +98,7 @@ impl App {
         let direction = self.camera.forward() * axis(KeyCode::KeyW, KeyCode::KeyS)
             + self.camera.right() * axis(KeyCode::KeyD, KeyCode::KeyA)
             + Vec3::Y * axis(KeyCode::KeyE, KeyCode::KeyQ);
-        self.camera.eye += direction * 500.0 * fast * dt;
+        self.camera.eye += direction * 120.0 * fast * dt;
     }
 
     fn redraw(&mut self) -> Result<()> {
@@ -141,8 +144,10 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(mesh) = self.mesh.take() else { return };
-        match start(event_loop, mesh) {
+        let Some(scene) = self.scene.take() else {
+            return;
+        };
+        match start(event_loop, scene) {
             Ok(g) => self.gpu = Some(g),
             Err(e) => {
                 self.error = Some(e.to_string());

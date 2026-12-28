@@ -17,7 +17,7 @@ pub struct Layer {
 pub struct Terrain {
     pub width: usize,
     pub height: usize,
-    /// Distanza fra due campioni.
+    /// Distanza fra due campioni, nelle unità usate per posare gli oggetti.
     pub cell_size: f32,
     /// Fattore da valore a 16 bit a quota.
     pub height_scale: f32,
@@ -65,8 +65,9 @@ impl Terrain {
         Ok(Self {
             width,
             height,
-            cell_size: f32::from_bits(field(3)?),
-            height_scale: f32::from_bits(field(4)?),
+            // Gli oggetti dei `.bwe` combaciano solo dimezzando entrambi i valori.
+            cell_size: f32::from_bits(field(3)?) * 0.5,
+            height_scale: f32::from_bits(field(4)?) * 0.5,
             sea_level: f32::from_bits(field(8)?),
             heights,
             layers,
@@ -75,6 +76,18 @@ impl Terrain {
 
     pub fn elevation(&self, x: usize, y: usize) -> f32 {
         f32::from(self.heights[y * self.width + x]) * self.height_scale
+    }
+
+    /// Quota interpolata in un punto qualsiasi; fuori mappa vale il bordo.
+    pub fn elevation_at(&self, x: f32, z: f32) -> f32 {
+        let split = |v: f32, n: usize| {
+            let v = (v / self.cell_size).clamp(0.0, (n - 1) as f32);
+            let i = (v as usize).min(n - 2);
+            (i, v - i as f32)
+        };
+        let ((i, u), (j, v)) = (split(x, self.width), split(z, self.height));
+        let row = |j| self.elevation(i, j) * (1.0 - u) + self.elevation(i + 1, j) * u;
+        row(j) * (1.0 - v) + row(j + 1) * v
     }
 
     /// Colore RGB della cella: livelli mescolati in ordine secondo il peso.

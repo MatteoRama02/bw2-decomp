@@ -2,6 +2,8 @@
 
 pub mod archive;
 pub mod container;
+pub mod map;
+pub mod model;
 pub mod rle;
 pub mod terrain;
 

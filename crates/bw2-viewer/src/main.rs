@@ -1,28 +1,27 @@
 mod camera;
 mod mesh;
+mod objects;
 mod render;
+mod scene;
+mod texture;
 mod window;
 
 use camera::Camera;
-use mesh::Mesh;
 use render::Renderer;
+use scene::Scene;
 use std::{error::Error, fs, process::ExitCode, time::Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn load(path: &str) -> Result<Mesh> {
-    let start = Instant::now();
-    let mesh = Mesh::new(&bw2_formats::terrain::Terrain::parse(&fs::read(path)?)?);
-    println!(
-        "caricato in {:.0?}: {} vertici, {} triangoli",
-        start.elapsed(),
-        mesh.vertices.len(),
-        mesh.indices.len() / 3
-    );
-    Ok(mesh)
+/// Chiede le texture compresse solo se la GPU le offre.
+fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
+    wgpu::DeviceDescriptor {
+        required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
+        ..Default::default()
+    }
 }
 
-fn screenshot(mesh: Mesh, camera: Camera, output: &str) -> Result<()> {
+fn screenshot(scene: Scene, camera: Camera, output: &str) -> Result<()> {
     const W: u32 = 1600;
     const H: u32 = 900;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -30,7 +29,8 @@ fn screenshot(mesh: Mesh, camera: Camera, output: &str) -> Result<()> {
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
         .ok_or("nessuna GPU disponibile")?;
     let info = adapter.get_info();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default(), None))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&device_descriptor(&adapter), None))?;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
@@ -45,9 +45,9 @@ fn screenshot(mesh: Mesh, camera: Camera, output: &str) -> Result<()> {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let mut renderer = Renderer::new(&device, format, mesh);
+    let mut renderer = Renderer::new(&device, &queue, format, scene);
     let view = texture.create_view(&Default::default());
-    let (mut visible, start) = (0, Instant::now());
+    let (mut visible, start) = ((0, 0), Instant::now());
     const FRAMES: u32 = 100;
     for _ in 0..FRAMES {
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -56,11 +56,13 @@ fn screenshot(mesh: Mesh, camera: Camera, output: &str) -> Result<()> {
         device.poll(wgpu::Maintain::Wait);
     }
     println!(
-        "{} ({:?}): {:.2} ms a fotogramma, {visible}/{} blocchi visibili",
+        "{} ({:?}): {:.2} ms a fotogramma, {}/{} blocchi e {} oggetti visibili",
         info.name,
         info.backend,
         start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES),
-        renderer.chunk_count()
+        visible.0,
+        renderer.chunk_count(),
+        visible.1
     );
     let stride = W * 4; // 6400, già multiplo di 256
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -100,13 +102,16 @@ fn screenshot(mesh: Mesh, camera: Camera, output: &str) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [file] => window::run(load(file)?),
-        [file, "--screenshot", output] => {
-            let mesh = load(file)?;
-            let camera = Camera::overview(mesh.size);
-            screenshot(mesh, camera, output)
+        [file] => window::run(Scene::load(file)?),
+        [file, mode @ ("--screenshot" | "--screenshot-start"), output] => {
+            let scene = Scene::load(file)?;
+            let camera = match scene.camera {
+                Some(c) if mode == "--screenshot-start" => Camera::from_map(c),
+                _ => Camera::overview(scene.terrain.size),
+            };
+            screenshot(scene, camera, output)
         }
-        _ => Err("uso: bw2-viewer FILE.ter [--screenshot USCITA.png]".into()),
+        _ => Err("uso: bw2-viewer FILE.ter [--screenshot | --screenshot-start USCITA.png]".into()),
     }
 }
 

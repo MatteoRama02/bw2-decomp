@@ -1,17 +1,20 @@
 use crate::{
     camera::Camera,
-    mesh::{Chunk, Mesh, Vertex},
+    mesh::{Chunk, Vertex},
+    objects::Objects,
+    scene::Scene,
 };
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
-const SAMPLES: u32 = 4;
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const SAMPLES: u32 = 4;
+pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 pub struct Renderer {
     terrain: wgpu::RenderPipeline,
     water: wgpu::RenderPipeline,
     seabed: wgpu::RenderPipeline,
+    objects: Objects,
     globals: wgpu::Buffer,
     bind: wgpu::BindGroup,
     vertices: wgpu::Buffer,
@@ -24,8 +27,18 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, mesh: Mesh) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        scene: Scene,
+    ) -> Self {
+        let mesh = scene.terrain;
+        let source = concat!(include_str!("shader.wgsl"), include_str!("objects.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
         let buffer = |contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
@@ -114,7 +127,17 @@ impl Renderer {
                 cache: None,
             })
         };
+        let objects = Objects::new(
+            device,
+            queue,
+            format,
+            &layout,
+            &shader,
+            &scene.batches,
+            &scene.textures,
+        );
         Self {
+            objects,
             terrain: pipeline(
                 "terrain_vs",
                 "terrain_fs",
@@ -157,7 +180,7 @@ impl Renderer {
         }
     }
 
-    /// Disegna un fotogramma e restituisce quanti blocchi di terreno erano visibili.
+    /// Disegna un fotogramma; restituisce blocchi di terreno e oggetti visibili.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
@@ -166,7 +189,7 @@ impl Renderer {
         view: &wgpu::TextureView,
         (w, h): (u32, u32),
         camera: &Camera,
-    ) -> usize {
+    ) -> (usize, usize) {
         if self.targets.as_ref().is_none_or(|t| (t.0, t.1) != (w, h)) {
             let make = |format| {
                 device
@@ -189,13 +212,14 @@ impl Renderer {
             self.targets = Some((w, h, make(self.format), make(DEPTH)));
         }
         let Some((_, _, colour, depth)) = &self.targets else {
-            return 0;
+            return (0, 0);
         };
         let matrix = camera.matrix(w as f32 / h as f32);
         let mut data = matrix.to_cols_array().to_vec();
         data.extend(camera.eye.extend(1.0).to_array());
         data.extend([self.water_level, self.size.x, self.size.z, 0.0]);
         queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&data));
+        let objects = self.objects.prepare(queue, camera.eye, &matrix);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -231,11 +255,12 @@ impl Renderer {
             pass.draw_indexed(c.indices.clone(), 0, 0..1);
             visible += 1;
         }
+        self.objects.draw(&mut pass);
         pass.set_pipeline(&self.seabed);
         pass.draw(0..4, 1..2);
         pass.set_pipeline(&self.water);
         pass.draw(0..4, 0..1);
-        visible
+        (visible, objects)
     }
 
     pub fn chunk_count(&self) -> usize {

@@ -1,4 +1,4 @@
-use bw2_formats::{archive::Archive, terrain::Terrain};
+use bw2_formats::{archive::Archive, model::Model, terrain::Terrain};
 use std::{error::Error, fs, fs::File, io::BufWriter, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -70,5 +70,36 @@ pub fn terrain(input: &str, output: &str) -> Result<()> {
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header()?.write_image_data(&pixels)?;
+    Ok(())
+}
+
+/// Un riepilogo per file; gli errori non fermano gli altri.
+pub fn models(paths: &[&str]) -> Result<()> {
+    let mut failed = 0;
+    for path in paths {
+        match fs::read(path)
+            .map_err(Into::into)
+            .and_then(|b| Model::parse(&b))
+        {
+            Ok(m) => {
+                let meshes: Vec<String> = m
+                    .meshes
+                    .iter()
+                    .map(|x| format!("{}[gruppo {}, {} parti]", x.name, x.group, x.parts.len()))
+                    .collect();
+                println!(
+                    "OK {path}: {} vertici, {} triangoli, {}",
+                    m.vertices.len(),
+                    m.indices.len() / 3,
+                    meshes.join(" ")
+                );
+            }
+            Err(e) => {
+                failed += 1;
+                println!("NO {path}: {e}");
+            }
+        }
+    }
+    println!("{} letti, {failed} non letti", paths.len() - failed);
     Ok(())
 }

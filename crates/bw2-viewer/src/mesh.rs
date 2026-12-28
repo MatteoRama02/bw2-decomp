@@ -90,22 +90,26 @@ impl Mesh {
 }
 
 impl Chunk {
-    /// Falso solo se il blocco è interamente oltre un piano della vista (z invertita).
     pub fn visible(&self, m: &Mat4) -> bool {
-        let mut outside = [true; 5];
-        for i in 0..8 {
-            let pick = |bit: usize, a: f32, b: f32| if i & bit == 0 { a } else { b };
-            let p = Vec3::new(
-                pick(1, self.min.x, self.max.x),
-                pick(2, self.min.y, self.max.y),
-                pick(4, self.min.z, self.max.z),
-            );
-            let c = *m * p.extend(1.0);
-            let tests = [c.x < -c.w, c.x > c.w, c.y < -c.w, c.y > c.w, c.z > c.w];
-            outside.iter_mut().zip(tests).for_each(|(o, t)| *o &= t);
-        }
-        !outside.contains(&true)
+        visible(self.min, self.max, m)
     }
+}
+
+/// Falso solo se la scatola è interamente oltre un piano della vista (z invertita).
+pub fn visible(min: Vec3, max: Vec3, m: &Mat4) -> bool {
+    let mut outside = [true; 5];
+    for i in 0..8 {
+        let pick = |bit: usize, a: f32, b: f32| if i & bit == 0 { a } else { b };
+        let p = Vec3::new(
+            pick(1, min.x, max.x),
+            pick(2, min.y, max.y),
+            pick(4, min.z, max.z),
+        );
+        let c = *m * p.extend(1.0);
+        let tests = [c.x < -c.w, c.x > c.w, c.y < -c.w, c.y > c.w, c.z > c.w];
+        outside.iter_mut().zip(tests).for_each(|(o, t)| *o &= t);
+    }
+    !outside.contains(&true)
 }
 
 #[cfg(test)]

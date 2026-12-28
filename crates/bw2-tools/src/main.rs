@@ -8,6 +8,7 @@ const USAGE: &str = "uso:
   bw2-tools disasm FILE.chl USCITA.txt
   bw2-tools list Everything.stuff
   bw2-tools extract Everything.stuff FILTRO CARTELLA
+  bw2-tools model FILE.bwm...
   bw2-tools terrain FILE.ter USCITA.png";
 
 fn check(path: &Path) -> Result<(), Box<dyn Error>> {
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
             })(),
             ["list", archive] => assets::list(archive),
             ["extract", archive, filter, output] => assets::extract(archive, filter, output),
+            ["model", ref files @ ..] if !files.is_empty() => assets::models(files),
             ["terrain", input, output] => assets::terrain(input, output),
             _ => Err(USAGE.into()),
         };

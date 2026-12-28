@@ -10,7 +10,7 @@ struct Out { @builtin(position) clip: vec4<f32>, @location(0) world: vec3<f32>,
 
 fn fog(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let d = distance(world, g.eye.xyz);
-    return mix(SKY, c, exp(-d * 0.00005));
+    return mix(SKY, c, exp(-d * 0.0001));
 }
 
 @vertex fn terrain_vs(@location(0) p: vec3<f32>, @location(1) n: vec4<f32>, @location(2) c: vec4<f32>) -> Out {
@@ -25,7 +25,7 @@ fn fog(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let n = normalize(i.normal);
     let light = vec3(1.9, 1.75, 1.5) * max(dot(n, normalize(SUN)), 0.0) + vec3(0.5, 0.58, 0.7) * (0.6 + 0.4 * n.y);
     let depth = max(g.water.x - i.world.y, 0.0);
-    return vec4(fog(mix(DEEP, i.colour * light, exp(-depth * 0.09)), i.world), 1.0);
+    return vec4(fog(mix(DEEP, i.colour * light, exp(-depth * 0.18)), i.world), 1.0);
 }
 
 // Istanza 0: superficie. Istanza 1: fondo marino.

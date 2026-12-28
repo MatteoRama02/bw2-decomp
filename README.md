@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 79,1%, funzioni riscritte 15,5%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 79,2%, funzioni riscritte 15,8%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 172 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 175 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano gli eserciti |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -32,6 +32,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Tutorial giocabili | I primi due dell'isola 1, «Tutorial raccolta oggetti» e «Tutorial sui cittadini»: pergamene, obiettivi, consigli, tributi e quattro mestieri. Mancano i filmati |
 | Lezione con la creatura | Giocabile sull'isola 3 con scimmia, mucca, lupo e leone: guinzaglio, campo, roccia, premio o punizione. Mancano i filmati |
 | Missioni giocabili | Le tre pergamene d'argento dell'isola 1: «Sasso in giardino», «Cascata dei Nomadi» e «I Nomadi» |
+| Partita | Dall'isola 1, nell'ordine originale. La pergamena d'oro porta all'isola 2, dove si gioca la prima missione e la seconda risponde ma non è ancora stata portata a termine. Non si salva |
 | Scelta della creatura | Giocabile, dalle presentazioni dei consiglieri alla conferma. Manca il filmato iniziale |
 | Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica completa, regole di gioco, IA della creatura | Da fare |
@@ -212,6 +213,20 @@ Lo stesso si può provare senza finestra: ogni mossa ha un istante, il punto in 
 ```
 
 Una mossa con `>>` lancia invece di posare, e `~` davanti al punto prende la persona più vicina. `d` davanti al punto è un doppio clic, `m` un clic sulla propria creatura e `m0.3/2` la strofina per due secondi a 0,3 radianti al secondo.
+
+## Partita
+
+Scrivi `partita` al posto dello script e l'isola comincia dal principio:
+
+```sh
+./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl partita
+```
+
+Le tappe arrivano nell'ordine originale: scelta della creatura, tutorial, pergamene d'argento. Clicca due volte la pergamena d'oro in cima alla montagna, la seconda per confermare, e si passa all'isola 2. I file della nuova isola vengono cercati accanto a quelli della prima. Viaggiano la specie, la crescita e l'indole della creatura, insieme ai dati che gli script chiedono di conservare. Chiudendo la finestra la partita si perde.
+
+Sull'isola 2 si mettono in salvo i cittadini sulle mura, poi quelli del villaggio in fiamme. Gli eserciti non si vedono ancora. Le altre isole partono allo stesso modo, ma nessuna è stata giocata fino in fondo.
+
+Un doppio clic a terra avvicina la telecamera a quel punto; la distanza a cui si ferma è scelta a occhio.
 
 ## Missioni giocabili
 

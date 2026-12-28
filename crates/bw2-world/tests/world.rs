@@ -1182,3 +1182,57 @@ fn towns_have_fields_and_buildings() {
     assert_eq!(pen(1.0), 0);
     assert_ne!(pen(0.5), 0);
 }
+
+#[test]
+fn the_creature_travels_to_the_next_island() {
+    let (mut w, pet) = with_pet();
+    named(
+        &mut w,
+        "SET_PROPERTY",
+        &[Value::int(8), pet, Value::float(0.45)],
+    );
+    let height = named(&mut w, "GET_PROPERTY", &[Value::int(8), pet]).pop();
+    tap(&mut w, Some(pet.bits));
+    named(&mut w, "SAVE_MY_CREATURE", &[]);
+    let mut next = world();
+    next.unpack(w.pack());
+    assert!(next.pet().is_none());
+    named(
+        &mut next,
+        "LOAD_MY_CREATURE",
+        &[30.0, 0.0, 40.0].map(Value::float),
+    );
+    let id = next.pet().expect("la creatura è arrivata");
+    let arrived = Value { bits: id, ..pet };
+    assert_eq!(next.things()[&id].position, [30.0, 0.0, 40.0]);
+    assert_eq!(next.things()[&id].sub_kind, 1);
+    let loaded = named(&mut next, "GET_PROPERTY", &[Value::int(8), arrived]).pop();
+    assert_eq!(loaded, height);
+    assert!(
+        next.leash().is_none(),
+        "il guinzaglio resta sull'altra isola"
+    );
+    // Senza una creatura messa da parte ci pensa lo script.
+    let mut empty = world();
+    named(
+        &mut empty,
+        "LOAD_MY_CREATURE",
+        &[30.0, 0.0, 40.0].map(Value::float),
+    );
+    assert!(empty.pet().is_none());
+}
+
+#[test]
+fn a_double_click_on_the_ground_asks_to_come_closer() {
+    let mut w = world();
+    w.hand.position = [20.0, 0.0, 5.0];
+    let click = |w: &mut World, still| {
+        w.press(None);
+        w.let_go(still)
+    };
+    assert_eq!(click(&mut w, true), None);
+    assert_eq!(click(&mut w, true), Some([20.0, 0.0, 5.0]));
+    seconds(&mut w, 2.0);
+    assert_eq!(click(&mut w, true), None, "troppo tardi");
+    assert_eq!(click(&mut w, false), None, "la mano si è spostata");
+}

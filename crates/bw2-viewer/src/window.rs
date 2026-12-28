@@ -3,6 +3,7 @@ use crate::{
     body::Land,
     camera::Camera,
     hand::{exchange, movable, Hand},
+    journey::Island,
     play::Show,
     render::{Extras, Renderer},
     scene::Scene,
@@ -42,6 +43,7 @@ struct Gpu {
 struct App {
     scene: Option<Scene>,
     show: Option<Show>,
+    island: Option<Island>,
     audio: Option<Audio>,
     extras: Extras,
     gpu: Option<Gpu>,
@@ -64,8 +66,10 @@ struct App {
     error: Option<String>,
 }
 
-pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
-    let (show, audio) = play.map_or((None, None), |(show, audio)| (Some(show), audio));
+pub fn run(scene: Scene, play: Option<(Island, Show, Option<Audio>)>) -> Result<()> {
+    let (island, show, audio) = play.map_or((None, None, None), |(island, show, audio)| {
+        (Some(island), Some(show), audio)
+    });
     println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, Esc per uscire");
     println!("Trascina il terreno per spostarti, la rotellina avvicina e allontana");
     println!("Trascina con il tasto centrale o destro per girare attorno a un punto");
@@ -79,6 +83,7 @@ pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
             .map_or_else(|| Camera::overview(scene.terrain.size), Camera::from_map),
         scene: Some(scene),
         show,
+        island,
         audio,
         extras: Extras::default(),
         gpu: None,
@@ -143,6 +148,7 @@ impl App {
         let dt = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
         self.extras = Extras::default();
+        self.travel()?;
         let filmed = self.follow_show(dt)?;
         if !filmed {
             self.fly(dt);
@@ -190,6 +196,37 @@ impl App {
         let world = self.show.as_mut().map(Show::world);
         exchange(&mut self.hand, world, &mut g.renderer);
         g.window.set_cursor_visible(idle || self.pointer.is_none());
+        Ok(())
+    }
+
+    /// Se gli script hanno chiesto un'altra isola, ci si va.
+    fn travel(&mut self) -> Result<()> {
+        let (Some(show), Some(island)) = (&mut self.show, &self.island) else {
+            return Ok(());
+        };
+        let Some(map) = show.world().next_map.take() else {
+            return Ok(());
+        };
+        if let Some(audio) = &mut self.audio {
+            audio.silence();
+        }
+        show.report();
+        let (island, scene, show) = island.travel(&map, show)?;
+        if let Some(c) = scene.camera {
+            self.camera = Camera::from_map(c);
+        }
+        self.hand = Hand::new(&scene.batches);
+        self.solids = Solids::new(&scene.batches, movable);
+        self.ground = scene.ground.clone();
+        self.water = scene.terrain.water;
+        self.steer = Steer::default();
+        self.pressed = None;
+        if let Some(g) = &mut self.gpu {
+            g.renderer = Renderer::new(&g.device, &g.queue, g.config.format, scene);
+        }
+        (self.island, self.show) = (Some(island), Some(show));
+        // Il tempo del caricamento non conta.
+        self.last = Instant::now();
         Ok(())
     }
 
@@ -261,7 +298,9 @@ impl App {
                 let moved = at.zip(self.cursor);
                 let moved = moved.map_or(0.0, |(a, b)| (a.x - b.x).hypot(a.y - b.y));
                 let still = when.elapsed() < TAP && moved < 12.0;
-                show.world().let_go(still);
+                if let Some(at) = show.world().let_go(still) {
+                    self.steer.approach(at.into());
+                }
             }
             let height = |x, z| self.ground.elevation_at(x, z);
             self.hand.release(&Land {

@@ -121,6 +121,19 @@ impl Creature {
         (pace > 0.0).then_some(pace)
     }
 
+    /// La stessa creatura, senza ciò che stava facendo.
+    pub(crate) fn rested(self) -> Self {
+        Self {
+            toward: None,
+            leashable: true,
+            tether: None,
+            task: None,
+            holding: None,
+            feedback: 0.0,
+            ..self
+        }
+    }
+
     /// Altezza in metri.
     pub(crate) fn height(&self) -> f32 {
         self.tall * self.scale()

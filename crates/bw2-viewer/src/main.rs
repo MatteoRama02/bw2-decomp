@@ -6,6 +6,7 @@ mod cast;
 mod effects;
 mod ground;
 mod hand;
+mod journey;
 mod mesh;
 mod objects;
 mod play;
@@ -21,7 +22,9 @@ mod window;
 
 use audio::{Audio, Library};
 use bw2_formats::terrain::Terrain;
+use bw2_world::Baggage;
 use camera::Camera;
+use journey::Island;
 use render::{Extras, Renderer};
 use scene::Scene;
 use std::{error::Error, fs, path::Path, process::ExitCode, time::Instant};
@@ -318,14 +321,15 @@ fn moves(text: &str) -> Result<Vec<Move>> {
     text.split_whitespace().map(one).collect()
 }
 
-/// Gioca una scena senza finestra, con le mosse date, e fotografa la fine.
+/// Gioca una scena senza finestra, con le mosse date, e fotografa la fine. Se gli script
+/// chiedono un'altra isola si ferma lì, e dice quando e quale.
 fn rehearse(
     scene: Scene,
-    mut show: play::Show,
+    show: &mut play::Show,
     moves: &[Move],
-    seconds: f32,
+    time: std::ops::Range<f32>,
     output: &str,
-) -> Result<()> {
+) -> Result<Option<(f32, String)>> {
     const DT: f32 = 1.0 / 60.0;
     const ASPECT: f32 = 16.0 / 9.0;
     let ground = scene.ground.clone();
@@ -355,7 +359,7 @@ fn rehearse(
     let (mut said, mut listed) = (None, None);
     let mut found = [0.0; 2];
     let mut start = [0.0; 2];
-    for i in 0..(seconds / DT) as u32 {
+    for i in (time.start / DT) as u32..(time.end / DT) as u32 {
         let now = i as f32 * DT;
         let filmed = show.holds_camera();
         let mut turn = moves.iter().rfind(|m| m.at <= now).unwrap_or(first).clone();
@@ -383,6 +387,10 @@ fn rehearse(
             show.look(&free);
         }
         show.advance(DT)?;
+        if let Some(map) = show.world().next_map.take() {
+            show.report();
+            return Ok(Some((now, map)));
+        }
         frame = show.frame();
         if frame.1.subtitle != said {
             said.clone_from(&frame.1.subtitle);
@@ -479,8 +487,10 @@ fn rehearse(
                 );
             } else if m.clicks.iter().any(|c| passes(c[1])) {
                 hand.release(&land);
-                show.world()
-                    .let_go(m.from == m.to && m.pet.is_none_or(|v| v == 0.0));
+                let still = m.from == m.to && m.pet.is_none_or(|v| v == 0.0);
+                if let Some(at) = show.world().let_go(still).filter(|_| steers) {
+                    steer.approach(at.into());
+                }
             }
         }
         hand::exchange(&mut hand, Some(show.world()), &mut stage.renderer);
@@ -490,7 +500,8 @@ fn rehearse(
         }
     }
     show.report();
-    stage.save(&frame, output)
+    stage.save(&frame, output)?;
+    Ok(None)
 }
 
 /// Mostra effetti visivi in fila, a dieci unità l'uno dall'altro.
@@ -556,18 +567,19 @@ fn run() -> Result<()> {
             try_hand(scene, (x.parse()?, z.parse()?), seconds.parse()?, output)
         }
         [file, "--play", script_file, script] => {
-            let scene = Scene::load(file)?.with_actors(file)?;
-            let library = library(file);
-            let show = play::Show::new(script_file, script, &scene, &library)?;
+            let island = Island::new(file, script_file);
+            // `partita` comincia l'isola dal principio.
+            let script = Some(script).filter(|s| *s != "partita");
+            let (scene, show, library) = island.open(script, Baggage::default())?;
             // Senza casse la scena si guarda lo stesso.
             let audio = Audio::live(library);
             let audio = audio.map_err(|e| eprintln!("audio: {e}")).ok();
-            window::run(scene, Some((show, audio)))
+            window::run(scene, Some((island, show, audio)))
         }
         [file, "--play", script_file, script, seconds, output] => {
-            let scene = Scene::load(file)?.with_actors(file)?;
-            let library = library(file);
-            let mut show = play::Show::new(script_file, script, &scene, &library)?;
+            let island = Island::new(file, script_file);
+            let script = Some(script).filter(|s| *s != "partita");
+            let (scene, mut show, library) = island.open(script, Baggage::default())?;
             let steps = (seconds.parse::<f32>()? * 60.0) as u32;
             if output.ends_with(".wav") {
                 return record(show, library, steps, output);
@@ -581,9 +593,17 @@ fn run() -> Result<()> {
             stage.save(&show.frame(), output)
         }
         [file, "--play", script_file, script, "--moves", list, seconds, output] => {
-            let scene = Scene::load(file)?.with_actors(file)?;
-            let show = play::Show::new(script_file, script, &scene, &library(file))?;
-            rehearse(scene, show, &moves(list)?, seconds.parse()?, output)
+            let mut island = Island::new(file, script_file);
+            let script = Some(script).filter(|s| *s != "partita");
+            let (mut scene, mut show, _) = island.open(script, Baggage::default())?;
+            let (moves, seconds) = (moves(list)?, seconds.parse()?);
+            let mut start = 0.0;
+            while let Some((at, map)) = rehearse(scene, &mut show, &moves, start..seconds, output)?
+            {
+                start = at;
+                (island, scene, show) = island.travel(&map, &mut show)?;
+            }
+            Ok(())
         }
         [file, "--check-audio"] => {
             let (good, bad) = library(file).check();

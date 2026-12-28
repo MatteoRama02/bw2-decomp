@@ -15,6 +15,8 @@ const FARTHEST: f32 = 1500.0;
 const TILT: (f32, f32) = (-1.5, 0.25);
 /// Altezza minima dal suolo.
 const CLEAR: f32 = 1.5;
+/// Distanza a cui porta un doppio clic.
+const CLOSE: f32 = 40.0;
 /// Quanto può spostarsi la telecamera a ogni fotogramma, rispetto alla sua altezza.
 const STRIDE: f32 = 2.0;
 
@@ -39,10 +41,13 @@ pub struct Steer {
     hold: Option<(Grip, Vec3)>,
     /// Scatti della rotellina non ancora percorsi.
     zoom: f32,
+    /// Punto a cui ci si sta avvicinando da soli.
+    goal: Option<Vec3>,
 }
 
 impl Steer {
     pub fn hold(&mut self, grip: Grip, at: Option<Vec3>) {
+        self.goal = None;
         self.hold = at.map(|at| (grip, at));
     }
 
@@ -55,7 +60,12 @@ impl Steer {
     }
 
     pub fn busy(&self) -> bool {
-        self.zoom != 0.0
+        self.zoom != 0.0 || self.goal.is_some()
+    }
+
+    /// Vola verso un punto e si ferma a guardarlo da vicino.
+    pub fn approach(&mut self, at: Vec3) {
+        self.goal = Some(at);
     }
 
     /// Punto a cui la mano resta attaccata.
@@ -71,6 +81,7 @@ impl Steer {
     }
 
     pub fn scroll(&mut self, notches: f32) {
+        self.goal = None;
         self.zoom += notches;
     }
 
@@ -138,6 +149,15 @@ impl Steer {
         }
         if !free.zoom {
             self.zoom = 0.0;
+            self.goal = None;
+        }
+        if let Some(goal) = self.goal {
+            // Lo sguardo non cambia: ci si ferma con il punto al centro dello schermo.
+            let left = goal - camera.forward() * CLOSE - camera.eye;
+            camera.eye += left * (1.0 - (-4.0 * dt).exp());
+            if left.length() < 0.5 {
+                self.goal = None;
+            }
         }
         if self.zoom != 0.0 {
             let part = self.zoom * (1.0 - (-10.0 * dt).exp());
@@ -232,6 +252,19 @@ mod tests {
             s.scroll(99.0);
             (0..400).for_each(|_| s.advance(0.02, &mut c, Some(ray), land, None));
             assert!((c.eye.distance(target) - NEAREST).abs() < 0.1);
+        });
+    }
+
+    #[test]
+    fn a_double_click_flies_there_without_turning() {
+        with_land(|land| {
+            let (mut c, mut s) = (camera(), Steer::default());
+            let before = c;
+            let goal = Vec3::new(60.0, 0.0, 90.0);
+            s.approach(goal);
+            (0..400).for_each(|_| s.advance(0.02, &mut c, None, land, None));
+            assert!(!s.busy() && (c.yaw, c.pitch) == (before.yaw, before.pitch));
+            assert!((c.eye.distance(goal) - CLOSE).abs() < 1.0);
         });
     }
 

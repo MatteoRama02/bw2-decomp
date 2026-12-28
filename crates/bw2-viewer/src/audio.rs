@@ -384,6 +384,13 @@ impl Audio {
         lock(&self.mixer).mix(out, rate);
     }
 
+    /// Zittisce tutto: si cambia isola.
+    pub fn silence(&mut self) {
+        let mut mixer = lock(&self.mixer);
+        mixer.fade_music(1.0);
+        mixer.voices.retain(|v| v.kind == Kind::Music);
+    }
+
     pub fn play(&mut self, sound: Sound) {
         self.picks += 1;
         if let Err((name, e)) = self.try_play(sound) {

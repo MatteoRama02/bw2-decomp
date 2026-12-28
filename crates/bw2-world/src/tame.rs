@@ -9,7 +9,7 @@ use crate::{
     Thing, Vec3, World,
 };
 use bw2_script::vm::Value;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// A che cosa è legata una creatura.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,19 +100,60 @@ const MEAL: f32 = 0.25;
 /// Di quanto può sbagliare la distanza dal bersaglio.
 const SLACK: f32 = 0.15;
 
+/// Ciò che chi gioca porta da un'isola all'altra.
+#[derive(Debug, Default)]
+pub struct Baggage {
+    persistent: HashMap<String, Value>,
+    species: u32,
+    saved: Option<(u32, Creature)>,
+}
+
 impl World {
+    /// Prepara la partenza da quest'isola.
+    pub fn pack(&mut self) -> Baggage {
+        Baggage {
+            persistent: std::mem::take(&mut self.persistent),
+            species: self.species,
+            saved: self.saved.take(),
+        }
+    }
+
+    /// Prima di avviare gli script della nuova isola.
+    pub fn unpack(&mut self, baggage: Baggage) {
+        self.persistent = baggage.persistent;
+        self.species = baggage.species;
+        self.saved = baggage.saved;
+    }
+
+    pub(crate) fn save_pet(&mut self) {
+        let pet = self.pet().and_then(|id| self.things.get(&id));
+        let pet = pet.and_then(|t| Some((t.sub_kind, t.creature.clone()?)));
+        self.saved = pet.or(self.saved.take());
+    }
+
+    /// La creatura messa da parte torna nel mondo; senza, lo script ne crea una nuova.
+    pub(crate) fn load_pet(&mut self, at: Vec3) {
+        if let Some((species, creature)) = self.saved.clone() {
+            self.bring(species, creature.rested(), at);
+        }
+    }
+
     /// La creatura di chi gioca, se è nel mondo.
     pub fn pet(&self) -> Option<u32> {
         self.pet.filter(|id| self.things.contains_key(id))
     }
 
     /// Mette nel mondo la creatura di chi gioca, come se l'avesse portata da un'altra isola.
-    pub fn adopt_pet(&mut self, species: u32, mut at: Vec3, growth: f32) -> Value {
+    pub fn adopt_pet(&mut self, species: u32, at: Vec3, growth: f32) -> Value {
+        let mut creature = Creature::new(species, &self.clips);
+        creature.grow(growth);
+        self.bring(species, creature, at)
+    }
+
+    fn bring(&mut self, species: u32, creature: Creature, mut at: Vec3) -> Value {
         if let Some(ground) = &self.ground {
             at[1] = ground(at[0], at[2]);
         }
-        let mut creature = Creature::new(species, &self.clips);
-        creature.grow(growth);
         let mut thing = Thing::new(crate::creature::TRAINED, species, at);
         thing.creature = Some(creature);
         let id = self.new_id();
@@ -244,16 +285,23 @@ impl World {
     }
 
     /// Chi gioca ha lasciato il tasto; `still` se nel frattempo la mano non si è spostata.
-    pub fn let_go(&mut self, still: bool) {
+    /// Un doppio clic a terra chiede di avvicinarsi a quel punto, che viene restituito.
+    pub fn let_go(&mut self, still: bool) -> Option<Vec3> {
         let press = self.hand.pressed.take();
         if press.is_none() || !still {
-            return;
+            return None;
         }
         self.hand.tapped = Some(self.hand.twice);
-        if let (Some(Press::Ground), Some(pet)) = (press, self.leash_in_hand()) {
-            let to = self.hand.position;
-            self.send(pet, to);
+        if press != Some(Press::Ground) {
+            return None;
         }
+        let to = self.hand.position;
+        match self.leash_in_hand() {
+            Some(pet) => self.send(pet, to),
+            None if self.hand.twice => return Some(to),
+            None => {}
+        }
+        None
     }
 
     /// Fa camminare qualcuno fino a un punto, lasciando perdere il resto.

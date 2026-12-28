@@ -13,8 +13,8 @@ use crate::{
 };
 use bw2_formats::text::Line;
 use bw2_script::{native, Program};
-use bw2_world::{Game, Sound, Take, Thing, World, ACT, MOVE, TURN};
-use std::collections::HashMap;
+use bw2_world::{Baggage, Game, Sound, Take, Thing, World, ACT, MOVE, TURN};
+use std::{collections::HashMap, path::Path};
 
 /// Velocità con cui sono state disegnate le animazioni di passo e di corsa.
 const WALK_SPEED: f32 = 1.4;
@@ -77,8 +77,14 @@ pub struct Show {
 }
 
 impl Show {
-    pub fn new(path: &str, script: &str, scene: &Scene, library: &Library) -> Result<Self> {
-        // Serve per tutta la vita del programma: se ne carica uno solo.
+    pub fn new(
+        path: &Path,
+        script: &str,
+        scene: &Scene,
+        library: &Library,
+        baggage: Baggage,
+    ) -> Result<Self> {
+        // Resta in memoria fino alla fine: se ne carica uno per isola.
         let program: &'static Program = Box::leak(Box::new(Program::parse(&std::fs::read(path)?)?));
         let [x, y, z, tx, ty, tz] = scene.camera.unwrap_or([0.0, 100.0, 0.0, 1.0, 90.0, 1.0]);
         let mut world = World::new([x, y, z], [tx, ty, tz]);
@@ -118,6 +124,7 @@ impl Show {
         world.water = scene.terrain.water;
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
+        world.unpack(baggage);
         let mut game = Game::new(program, world);
         // Alcune scene contano su oggetti preparati da altri script: si avviano nell'ordine dato.
         // `NOME=VALORE` prepara una variabile, per cominciare da metà partita;
@@ -383,12 +390,12 @@ impl Show {
 
     /// Elenca le funzioni del gioco che la scena ha chiesto e che non esistono ancora.
     pub fn report(&self) {
-        let running: Vec<&str> = self
+        let running: Vec<String> = self
             .game
             .vm
             .tasks()
             .iter()
-            .map(|t| t.script.name.as_str())
+            .map(|t| format!("{}:{}", t.script.name, self.game.vm.line(t)))
             .collect();
         println!("in corso: {}", running.join(", "));
         let mut missing: Vec<_> = self.game.world.missing.iter().collect();

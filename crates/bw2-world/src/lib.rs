@@ -31,7 +31,7 @@ pub use sound::Sound;
 use sound::Sounds;
 use std::collections::{BTreeMap, HashMap};
 pub use steer::{Freedom, Motion, Steering, Take, ACT, MOVE, TURN};
-pub use tame::Tether;
+pub use tame::{Baggage, Tether};
 use thing::Act;
 pub use thing::{ClipInfo, Effect, Thing};
 
@@ -100,6 +100,10 @@ pub struct World {
     /// Creatura di chi gioca e la sua specie.
     pet: Option<u32>,
     species: u32,
+    /// Creatura messa da parte per la prossima isola, con la sua specie.
+    saved: Option<(u32, Creature)>,
+    /// Mappa che gli script hanno chiesto di caricare.
+    pub next_map: Option<String>,
     /// Quota del terreno, per chi cammina.
     pub ground: Option<Box<dyn Fn(f32, f32) -> f32>>,
     /// Testi del programma, indicati per posizione.
@@ -153,6 +157,8 @@ impl World {
             moves: Vec::new(),
             pet: None,
             species: 0,
+            saved: None,
+            next_map: None,
             ground: None,
             strings: Vec::new(),
             eye_follow: None,
@@ -1137,6 +1143,12 @@ impl Host for World {
                 if let Some(t) = self.things.get_mut(&s.pop().bits) {
                     t.face(to);
                 }
+            }
+            "LOAD_MAP" => self.next_map = Some(self.text(s.pop().bits)),
+            "SAVE_MY_CREATURE" => self.save_pet(),
+            "LOAD_MY_CREATURE" => {
+                let at = s.pop_vector();
+                self.load_pet(at);
             }
             "SET_LEASH_WORKS" => {
                 let id = s.pop().bits;

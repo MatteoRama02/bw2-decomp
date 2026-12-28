@@ -193,6 +193,11 @@ impl<'p> Vm<'p> {
         at.map(|i| self.globals[i + 1] = value).is_some()
     }
 
+    /// Riga del sorgente a cui è arrivata un'esecuzione.
+    pub fn line(&self, task: &Task<'p>) -> u32 {
+        self.program.code.get(task.pc).map_or(0, |i| i.line)
+    }
+
     pub fn tasks(&self) -> &[Task<'p>] {
         &self.tasks
     }

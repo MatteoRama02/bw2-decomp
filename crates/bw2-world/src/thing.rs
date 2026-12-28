@@ -1,6 +1,6 @@
 //! Oggetti e personaggi creati dagli script.
 
-use crate::Vec3;
+use crate::{Pick, Vec3};
 use bw2_script::vm::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -12,6 +12,11 @@ const SPEED: u32 = 12;
 /// Altezza sul terreno.
 const ALTITUDE: u32 = 25;
 const MARKER: u32 = 1;
+const VILLAGER: u32 = 4;
+const CHILD: u32 = 5;
+const ANIMAL: u32 = 6;
+const MOBILE: u32 = 8;
+const ROCK: u32 = 33;
 /// Tipo assegnato qui agli effetti: quello del gioco non è noto.
 const EFFECT: u32 = u32::MAX;
 /// Gli script misurano la velocità in unità per turno, e i turni sono dieci al secondo.
@@ -70,6 +75,10 @@ pub struct Thing {
     /// Tolto dal mondo, ma non cancellato.
     pub limbo: bool,
     pub effect: Option<Effect>,
+    /// In mano o in volo.
+    pub(crate) carried: bool,
+    /// Uno script vieta di prenderlo.
+    pub(crate) fixed: bool,
     pub(crate) anim_speed: f32,
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
@@ -87,6 +96,8 @@ impl Thing {
             gait: None,
             limbo: false,
             effect: None,
+            carried: false,
+            fixed: false,
             anim_speed: 1.0,
             properties: BTreeMap::new(),
             act: None,
@@ -105,6 +116,21 @@ impl Thing {
             host: None,
         });
         thing
+    }
+
+    /// Come si afferra, se si può.
+    pub fn pickable(&self) -> Option<Pick> {
+        match self.kind {
+            _ if self.fixed || self.limbo => None,
+            VILLAGER | CHILD => Some(Pick::Person),
+            ANIMAL => Some(Pick::Animal),
+            MOBILE | ROCK => Some(Pick::Object),
+            _ => None,
+        }
+    }
+
+    pub fn is_person(&self) -> bool {
+        matches!(self.kind, VILLAGER | CHILD)
     }
 
     pub(crate) fn settle(&mut self, ground: f32) {
@@ -195,7 +221,7 @@ impl Thing {
                 self.act = None;
             }
         }
-        if let Some(w) = &mut self.walk {
+        if let Some(w) = self.walk.as_mut().filter(|_| !self.carried) {
             w.time += dt * self.anim_speed;
             let to = w.to;
             self.face(to);

@@ -51,6 +51,12 @@ impl Camera {
     pub fn right(&self) -> Vec3 {
         self.forward().cross(Vec3::Y).normalize()
     }
+    /// Direzione del raggio che passa per un punto dello schermo, da -1 a 1 con y verso l'alto.
+    pub fn ray(&self, [x, y]: [f32; 2], aspect: f32) -> Vec3 {
+        let (forward, right) = (self.forward(), self.right());
+        let half = (self.fov / 2.0).tan();
+        (forward + right * x * half * aspect + right.cross(forward) * y * half).normalize()
+    }
     pub fn turn(&mut self, dx: f32, dy: f32) {
         self.yaw += dx;
         self.pitch = (self.pitch + dy).clamp(-1.5, 1.5);
@@ -65,6 +71,14 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rays_go_through_their_screen_point() {
+        let c = Camera::from_map([1.0, 9.0, 3.0, 4.0, 1.0, 9.0]);
+        let p = c.eye + c.ray([0.5, -0.3], 1.6) * 20.0;
+        let clip = c.matrix(1.6).project_point3(p);
+        assert!((clip.x - 0.5).abs() < 1e-4 && (clip.y + 0.3).abs() < 1e-4);
+    }
 
     #[test]
     fn map_camera_looks_at_its_target() {

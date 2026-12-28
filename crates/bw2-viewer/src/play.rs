@@ -71,6 +71,10 @@ impl Show {
         Ok(())
     }
 
+    pub fn world(&mut self) -> &mut World {
+        &mut self.game.world
+    }
+
     /// Suoni chiesti dall'ultima volta.
     pub fn sounds(&mut self) -> Vec<Sound> {
         std::mem::take(&mut self.game.world.sounds.queue)
@@ -143,6 +147,9 @@ impl Show {
                 position: t.position,
                 facing: t.facing,
                 scale: t.scale(),
+                id: Some(id),
+                person: t.is_person(),
+                tilt: glam::Quat::IDENTITY,
             })
         };
         let things = world.things().iter().filter(|(_, t)| !t.limbo);

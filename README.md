@@ -2,11 +2,11 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 71,0%, funzioni riscritte 8,1%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 71,9%, funzioni riscritte 8,7%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 90 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni ed effetti) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 97 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano eserciti e creatura |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -26,8 +26,9 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Banche di suoni `.lug` | 29 banche, 11.146 campioni, tutti leggibili |
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
 | Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
+| Mano divina | Afferra, posa e lancia alberi, rocce, persone e animali. Ancora nessun urto contro edifici o altri oggetti |
 | Suoni d'ambiente, musica dinamica | Da fare |
-| Fisica, regole di gioco, IA della creatura | Da fare |
+| Fisica completa, regole di gioco, IA della creatura | Da fare |
 
 Verificato sui 10 file `.chl` del disco europeo: 380.191 istruzioni e 1.196 script, riscritti identici all'originale byte per byte. Letti senza errori anche i 10 terreni e l'indice dei 3.928 file dell'archivio.
 
@@ -71,7 +72,7 @@ cargo build --release
 
 Gli script `.chl` si trovano in `Scripts/BW2`, l'archivio in `Data` e i terreni in `Data/landscape/BW2`, nella cartella del gioco installato.
 
-Nel visualizzatore: WASD per muoversi, Q ed E per scendere e salire, Maiusc per accelerare, trascinamento per guardare, Esc per uscire. Usa Metal su macOS e Direct3D 12 o Vulkan su Windows.
+Nel visualizzatore: WASD per muoversi, Q ed E per scendere e salire, Maiusc per accelerare, Esc per uscire. Trascinando il terreno, o con il tasto destro, si guarda intorno. Tenendo premuto su un albero, una roccia, una persona o un animale la mano lo afferra: con la mano ferma lo posa, in movimento lo lancia. Usa Metal su macOS e Direct3D 12 o Vulkan su Windows.
 
 Per usare solo la libreria:
 
@@ -140,6 +141,17 @@ I file `.cue` segnano istanti delle musiche in millesimi di secondo: gli script 
 ```sh
 # Registra su file quello che si sente in una scena
 ./target/release/bw2-viewer percorso/Land8.ter --play percorso/Land8.chl OB_GratefulBaron 40 scena.wav
+```
+
+## Mano divina
+
+Il modello è `m_handposed.bwm`, una posa sola; quello articolato (`bhand.hbn`) non è ancora letto. Chi viene preso usa le animazioni originali `a_p_alive_in_hand_loop`, `a_p_thrown` e `a_p_landing_from_thrown`. Un albero posato con calma si ripianta, in acqua galleggia.
+
+Gravità, rimbalzo, attrito e forza del lancio sono scelti a occhio. Gli script sanno che cosa la mano indica, tiene o ha cliccato, e possono vietare di prendere un oggetto.
+
+```sh
+# Prova senza finestra: lancia l'oggetto più vicino al punto X Z e fotografa dopo 3 secondi
+./target/release/bw2-viewer percorso/Land3.ter --hand 1060 1625 3 lancio.png
 ```
 
 ## Effetti visivi

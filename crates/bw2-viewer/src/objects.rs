@@ -12,6 +12,7 @@ use wgpu::util::DeviceExt;
 const FAR: f32 = 160.0;
 
 struct Draw {
+    model: String,
     placed: Vec<[f32; 6]>,
     /// Raggio della sfera che contiene il modello, a scala 1.
     radius: f32,
@@ -130,6 +131,7 @@ impl Objects {
                 let mut indices = b.indices.clone();
                 indices.resize(indices.len().next_multiple_of(2), 0);
                 Draw {
+                    model: b.model.clone(),
                     vertices: buffer(bytemuck::cast_slice(&floats), wgpu::BufferUsages::VERTEX),
                     indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
                     instances: buffer(
@@ -167,6 +169,16 @@ impl Objects {
             cutout: pipeline("cutout_fs", None),
             blend: pipeline("blend_fs", Some(wgpu::BlendState::ALPHA_BLENDING)),
             draws,
+        }
+    }
+
+    /// Toglie un oggetto preso dalla mano: da allora è disegnato a parte.
+    pub fn take(&mut self, model: &str, instance: &[f32; 6]) {
+        for d in self.draws.iter_mut().filter(|d| d.model == model) {
+            if let Some(i) = d.placed.iter().position(|p| p == instance) {
+                d.placed.swap_remove(i);
+                return;
+            }
         }
     }
 

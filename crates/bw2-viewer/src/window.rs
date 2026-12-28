@@ -1,13 +1,16 @@
 use crate::{
     audio::Audio,
+    body::Land,
     camera::Camera,
+    hand::Hand,
     play::Show,
     render::{Extras, Renderer},
     scene::Scene,
     Result,
 };
+use bw2_formats::terrain::Terrain;
 use glam::Vec3;
-use std::{collections::HashSet, sync::Arc, time::Instant};
+use std::{collections::HashSet, rc::Rc, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
@@ -34,13 +37,22 @@ struct App {
     camera: Camera,
     keys: HashSet<KeyCode>,
     dragging: bool,
+    hand: Hand,
+    ground: Rc<Terrain>,
+    water: f32,
+    /// Puntatore, da -1 a 1.
+    pointer: Option<[f32; 2]>,
     last: Instant,
     error: Option<String>,
 }
 
 pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
     let (show, audio) = play.map_or((None, None), |(show, audio)| (Some(show), audio));
-    println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, trascina per guardare, Esc per uscire");
+    println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, Esc per uscire");
+    println!("Trascina il terreno (o usa il tasto destro) per guardare intorno");
+    println!("Tieni premuto su un albero, una roccia o una persona per afferrare; lascia in movimento per lanciare");
+    let hand = Hand::new(&scene.batches);
+    let (ground, water) = (scene.ground.clone(), scene.terrain.water);
     let mut app = App {
         camera: scene
             .camera
@@ -52,6 +64,10 @@ pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
         gpu: None,
         keys: HashSet::new(),
         dragging: false,
+        hand,
+        ground,
+        water,
+        pointer: None,
         last: Instant::now(),
         error: None,
     };
@@ -102,6 +118,35 @@ impl App {
     fn advance(&mut self) -> Result<()> {
         let dt = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
+        self.extras = Extras::default();
+        let filmed = self.follow_show(dt)?;
+        if !filmed {
+            self.fly(dt);
+        }
+        let Some(g) = &mut self.gpu else {
+            return Ok(());
+        };
+        let aspect = g.config.width as f32 / g.config.height as f32;
+        let ray = self.pointer.filter(|_| !filmed && !self.dragging);
+        let height = |x, z| self.ground.elevation_at(x, z);
+        self.hand.advance(
+            dt,
+            ray.map(|p| (self.camera.eye, self.camera.ray(p, aspect))),
+            &Land {
+                height: &height,
+                water: self.water,
+            },
+            &mut self.extras.figures,
+            self.show.as_mut().map(Show::world),
+            &|m| g.renderer.bounds(m),
+        );
+        g.window
+            .set_cursor_visible(filmed || self.pointer.is_none());
+        Ok(())
+    }
+
+    /// Manda avanti la scena; vero se è lei a tenere la telecamera.
+    fn follow_show(&mut self, dt: f32) -> Result<bool> {
         if let Some(show) = &mut self.show {
             if !show.holds_camera() {
                 show.look(&self.camera);
@@ -122,9 +167,13 @@ impl App {
             }
             if holds {
                 self.camera = camera;
-                return Ok(());
             }
+            return Ok(holds);
         }
+        Ok(false)
+    }
+
+    fn fly(&mut self, dt: f32) {
         let axis =
             |a, b| f32::from(i8::from(self.keys.contains(&a)) - i8::from(self.keys.contains(&b)));
         let fast = if self.keys.contains(&KeyCode::ShiftLeft) {
@@ -136,7 +185,25 @@ impl App {
             + self.camera.right() * axis(KeyCode::KeyD, KeyCode::KeyA)
             + Vec3::Y * axis(KeyCode::KeyE, KeyCode::KeyQ);
         self.camera.eye += direction * 120.0 * fast * dt;
-        Ok(())
+    }
+
+    fn press(&mut self, state: ElementState) {
+        if state == ElementState::Released {
+            self.dragging = false;
+            let height = |x, z| self.ground.elevation_at(x, z);
+            self.hand.release(&Land {
+                height: &height,
+                water: self.water,
+            });
+        } else if let Some(g) = &mut self.gpu {
+            let world = self.show.as_mut().map(Show::world);
+            let bounds = |m: &str| g.renderer.bounds(m);
+            self.dragging = !self.hand.grab(&self.extras.figures, world, &bounds);
+            for (model, instance) in self.hand.taken.drain(..) {
+                g.renderer.take(&model, &instance);
+            }
+        }
+        self.wake();
     }
 
     fn redraw(&mut self) -> Result<()> {
@@ -167,7 +234,7 @@ impl App {
         g.queue.submit([encoder.finish()]);
         frame.present();
         // Si ridisegna solo quando serve: da fermi il consumo è quasi nullo.
-        if !self.keys.is_empty() || self.show.is_some() {
+        if !self.keys.is_empty() || self.show.is_some() || self.hand.busy() {
             g.window.request_redraw();
         }
         Ok(())
@@ -203,7 +270,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
                 self.keys.clear();
-                self.dragging = false;
+                self.press(ElementState::Released);
             }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 if let Some(g) = &mut self.gpu {
@@ -216,7 +283,24 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 state,
                 ..
+            } => self.press(state),
+            WindowEvent::MouseInput {
+                button: MouseButton::Right,
+                state,
+                ..
             } => self.dragging = state == ElementState::Pressed,
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(g) = &self.gpu {
+                    let (w, h) = (g.config.width as f32, g.config.height as f32);
+                    let (x, y) = (position.x as f32 / w, position.y as f32 / h);
+                    self.pointer = Some([x * 2.0 - 1.0, 1.0 - y * 2.0]);
+                }
+                self.wake();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer = None;
+                self.wake();
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else {
                     return;

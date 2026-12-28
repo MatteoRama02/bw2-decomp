@@ -5,6 +5,7 @@
 //! [`World::missing`], così si vede sempre cosa manca.
 
 mod camera;
+mod hand;
 mod sound;
 mod thing;
 
@@ -15,6 +16,7 @@ use bw2_script::{
 };
 pub use camera::{progress, Vec3, View, DEFAULT_LENS};
 use camera::{Glide, Path};
+pub use hand::{Hand, Pick};
 pub use sound::Sound;
 use sound::Sounds;
 use std::collections::{BTreeMap, HashMap};
@@ -58,6 +60,7 @@ pub struct World {
     /// Livello dell'acqua.
     pub water: f32,
     things: BTreeMap<u32, Thing>,
+    pub hand: Hand,
     /// Istante di scadenza e istante di avvio.
     timers: BTreeMap<u32, (f32, f32)>,
     /// Animazioni note, per nome in minuscolo.
@@ -97,6 +100,7 @@ impl World {
             persistent: HashMap::new(),
             water: f32::MIN,
             things: BTreeMap::new(),
+            hand: Hand::default(),
             timers: BTreeMap::new(),
             clips: HashMap::new(),
             ground: None,
@@ -651,6 +655,36 @@ impl Host for World {
                 let id = s.pop().bits;
                 if self.things.get(&id).is_some_and(|t| t.effect.is_some()) {
                     self.things.remove(&id);
+                }
+            }
+            "GET_HAND_POSITION" => s.push_vector(self.hand.position),
+            "GET_OBJECT_HAND_IS_OVER" | "GET_OBJECT_HELD" => {
+                (0..n.pops).for_each(|_| {
+                    s.pop();
+                });
+                let held = n.name == "GET_OBJECT_HELD";
+                let id = if held { self.hand.held } else { self.hand.over };
+                s.push(Value {
+                    bits: id.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GAME_THING_CLICKED" => {
+                // I due valori dopo l'oggetto sono quasi sempre zero: significato ignoto.
+                s.pop();
+                s.pop();
+                let id = s.pop().bits;
+                s.push(Value::bool(self.hand.clicked == Some(id)));
+            }
+            "CLEAR_CLICKED_OBJECT" => {
+                s.pop();
+                self.hand.clicked = None;
+            }
+            "EMPTY_PLAYER_HAND" => self.hand.emptied = true,
+            "SET_ID_PICKUPABLE" => {
+                let (allowed, id) = (s.pop().bits != 0, s.pop().bits);
+                if let Some(t) = self.things.get_mut(&id) {
+                    t.fixed = !allowed;
                 }
             }
             "SET_OBJECT_COLOUR" => {

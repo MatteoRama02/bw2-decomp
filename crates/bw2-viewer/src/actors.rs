@@ -13,7 +13,7 @@ use bw2_formats::{
     model::{Mesh, Model, Weights},
 };
 use bw2_world::ClipInfo;
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use std::{collections::HashMap, fs, fs::File, ops::Range, path::Path};
 use wgpu::util::DeviceExt;
 
@@ -29,6 +29,20 @@ pub struct Figure {
     pub position: [f32; 3],
     pub facing: [f32; 2],
     pub scale: f32,
+    /// Oggetto degli script a cui corrisponde.
+    pub id: Option<u32>,
+    pub person: bool,
+    /// Rotazione aggiunta a quella dello sguardo.
+    pub tilt: Quat,
+}
+
+/// Aggiunge una rotazione alle righe della matrice di un osso.
+fn tilted(bone: [[f32; 4]; 3], tilt: &Mat3) -> [[f32; 4]; 3] {
+    let rows = bone.map(Vec4::from);
+    std::array::from_fn(|i| {
+        let r = tilt.row(i);
+        (rows[0] * r.x + rows[1] * r.y + rows[2] * r.z).to_array()
+    })
 }
 
 /// Animazioni e modelli disponibili, prima di arrivare alla GPU.
@@ -83,6 +97,7 @@ struct Skin {
     levels: Vec<Vec<(Range<u32>, wgpu::BindGroup, bool)>>,
     bones: usize,
     radius: f32,
+    bounds: (Vec3, Vec3),
 }
 
 struct Bones {
@@ -287,9 +302,17 @@ impl Actors {
                 levels.push(parts);
             }
         }
-        if levels.is_empty() {
+        let Some(finest) = levels.first() else {
             return Err("niente da disegnare".into());
-        }
+        };
+        let finest: Vec<Range<u32>> = finest.iter().map(|p| p.0.clone()).collect();
+        let used = finest.iter().flat_map(|r| {
+            let points = &model.indices[r.start as usize..r.end as usize];
+            points.iter().map(|&i| &model.vertices[usize::from(i)])
+        });
+        let levels_bounds = used
+            .map(|v| Vec3::from(v.position))
+            .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
         let mut indices = model.indices;
         indices.resize(indices.len().next_multiple_of(2), 0);
         let buffer = |contents: &[u8], usage| {
@@ -304,6 +327,7 @@ impl Actors {
             indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
             levels,
             bones: model.bone_count.max(1),
+            bounds: levels_bounds,
             // Braccia e salti escono dalla posa di riposo: il margine è abbondante.
             radius: 1.5
                 * model
@@ -312,6 +336,11 @@ impl Actors {
                     .map(|v| Vec3::from(v.position).length())
                     .fold(0.0, f32::max),
         })
+    }
+
+    /// Dimensioni di un modello già disegnato almeno una volta.
+    pub fn bounds(&self, model: &str) -> Option<(Vec3, Vec3)> {
+        Some(self.skins.get(model)?.as_ref()?.bounds)
     }
 
     /// Calcola le pose e le manda alla GPU; restituisce quante figure sono visibili.
@@ -349,7 +378,8 @@ impl Actors {
                     || vec![IDENTITY; skin.bones],
                     |(l, c)| l.pose(&l.clips[c], f.time),
                 );
-            bones.extend(pose.into_iter().flatten());
+            let tilt = Mat3::from_quat(f.tilt);
+            bones.extend(pose.into_iter().flat_map(|b| tilted(b, &tilt)));
             // I modelli guardano verso -z.
             let turn = [-f.facing[1], f.facing[0]];
             let [x, y, z] = f.position;

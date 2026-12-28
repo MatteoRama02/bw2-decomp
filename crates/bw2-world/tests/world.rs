@@ -436,3 +436,32 @@ fn effects_follow_their_host_and_end() {
     w.advance(0.1);
     assert!(w.things().is_empty());
 }
+
+#[test]
+fn scripts_see_the_hand() {
+    let mut w = world();
+    let me = person(&mut w, [1.0, 0.0, 0.0]);
+    assert_eq!(
+        w.things()[&me.bits].pickable(),
+        Some(bw2_world::Pick::Person)
+    );
+    named(&mut w, "SET_ID_PICKUPABLE", &[me, Value::int(0)]);
+    assert_eq!(w.things()[&me.bits].pickable(), None);
+
+    let clicked = |w: &mut World| {
+        let arguments = [me, Value::int(0), Value::int(0)];
+        named(w, "GAME_THING_CLICKED", &arguments).pop().bits != 0
+    };
+    assert!(!clicked(&mut w));
+    w.hand.click(me.bits);
+    assert!(clicked(&mut w) && clicked(&mut w));
+    named(&mut w, "CLEAR_CLICKED_OBJECT", &[Value::int(0)]);
+    assert!(!clicked(&mut w));
+
+    w.hand.over = Some(me.bits);
+    let over = named(&mut w, "GET_OBJECT_HAND_IS_OVER", &[]).pop();
+    assert_eq!(over.bits, me.bits);
+    w.carry(me.bits, [5.0, 6.0, 7.0]);
+    w.advance(0.1);
+    assert_eq!(w.things()[&me.bits].position, [5.0, 6.0, 7.0]);
+}

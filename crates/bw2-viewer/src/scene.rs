@@ -44,6 +44,7 @@ pub enum Detail {
 }
 
 pub struct Batch {
+    pub model: String,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u16>,
     pub parts: Vec<Part>,
@@ -272,6 +273,7 @@ impl Scene {
             }
             placed += instances.len();
             self.batches.push(Batch {
+                model: name.to_owned(),
                 vertices: model.vertices,
                 indices: model.indices,
                 parts,

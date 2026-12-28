@@ -352,6 +352,14 @@ impl Renderer {
         (visible, objects)
     }
 
+    pub fn take(&mut self, model: &str, instance: &[f32; 6]) {
+        self.objects.take(model, instance);
+    }
+
+    pub fn bounds(&self, model: &str) -> Option<(Vec3, Vec3)> {
+        self.actors.as_ref()?.bounds(model)
+    }
+
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }

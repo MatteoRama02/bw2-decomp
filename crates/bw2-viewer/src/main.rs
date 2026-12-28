@@ -1,9 +1,11 @@
 mod actors;
 mod audio;
+mod body;
 mod camera;
 mod cast;
 mod effects;
 mod ground;
+mod hand;
 mod mesh;
 mod objects;
 mod play;
@@ -32,6 +34,16 @@ fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>
 }
 
 fn screenshot(scene: Scene, frame: (Camera, Extras), output: &str) -> Result<()> {
+    screenshot_without(scene, frame, &[], output)
+}
+
+/// Immagine dell'isola senza gli oggetti presi dalla mano.
+fn screenshot_without(
+    scene: Scene,
+    frame: (Camera, Extras),
+    taken: &[hand::Taken],
+    output: &str,
+) -> Result<()> {
     const W: u32 = 1600;
     const H: u32 = 900;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -56,6 +68,9 @@ fn screenshot(scene: Scene, frame: (Camera, Extras), output: &str) -> Result<()>
         view_formats: &[],
     });
     let mut renderer = Renderer::new(&device, &queue, format, scene);
+    for (model, instance) in taken {
+        renderer.take(model, instance);
+    }
     let view = texture.create_view(&Default::default());
     let (mut visible, start) = ((0, 0), Instant::now());
     const FRAMES: u32 = 100;
@@ -128,6 +143,46 @@ fn library(terrain: &str) -> Library {
     library
 }
 
+/// Prende l'oggetto più vicino a un punto, lo solleva, lo lancia verso destra e fotografa.
+fn try_hand(scene: Scene, (x, z): (f32, f32), seconds: f32, output: &str) -> Result<()> {
+    const DT: f32 = 1.0 / 60.0;
+    let mut hand = hand::Hand::new(&scene.batches);
+    let at = hand.nearest(x, z).ok_or("niente da afferrare")?;
+    let eye = at + glam::Vec3::new(0.0, 14.0, 24.0);
+    let camera = Camera::from_map([eye.x, eye.y, eye.z, at.x + 6.0, at.y, at.z]);
+    let ground = scene.ground.clone();
+    let land = body::Land {
+        height: &|x, z| ground.elevation_at(x, z),
+        water: scene.terrain.water,
+    };
+    let mut extras = Extras::default();
+    let mut step = |hand: &mut hand::Hand, to: glam::Vec3| {
+        extras.figures.clear();
+        let ray = Some((eye, (to - eye).normalize()));
+        hand.advance(DT, ray, &land, &mut extras.figures, None, &|_| None);
+    };
+    // Un secondo per arrivare e uno per sollevare, poi un colpo di mano di un quarto di secondo.
+    let frames = (seconds * 60.0) as u32;
+    for i in 0..frames.max(1) {
+        if i == 60 && !hand.grab(&[], None, &|_| None) {
+            return Err("presa mancata".into());
+        }
+        let sweep = (i.saturating_sub(120) as f32 / 15.0).min(1.0);
+        step(&mut hand, at + glam::Vec3::X * sweep * 6.0);
+        if i == 134 {
+            hand.release(&land);
+        }
+    }
+    for f in &extras.figures {
+        println!(
+            "{} in {:.1?}, rotazione {:.2?}",
+            f.model, f.position, f.tilt
+        );
+    }
+    let taken = std::mem::take(&mut hand.taken);
+    screenshot_without(scene, (camera, extras), &taken, output)
+}
+
 /// Mostra effetti visivi in fila, a dieci unità l'uno dall'altro.
 fn show_effects(
     scene: Scene,
@@ -178,7 +233,18 @@ fn record(mut show: play::Show, library: Library, steps: u32, output: &str) -> R
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [file] => window::run(Scene::load(file)?, None),
+        [file] => {
+            let mut scene = Scene::load(file)?;
+            // Senza archivio resta il solo terreno.
+            if !scene.batches.is_empty() {
+                scene = scene.with_actors(file)?;
+            }
+            window::run(scene, None)
+        }
+        [file, "--hand", x, z, seconds, output] => {
+            let scene = Scene::load(file)?.with_actors(file)?;
+            try_hand(scene, (x.parse()?, z.parse()?), seconds.parse()?, output)
+        }
         [file, "--play", script_file, script] => {
             let scene = Scene::load(file)?.with_actors(file)?;
             let library = library(file);
@@ -229,6 +295,7 @@ fn run() -> Result<()> {
   bw2-viewer FILE.ter
   bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png|USCITA.wav]
   bw2-viewer FILE.ter --effects EFFETTO.ves,... X Z SECONDI USCITA.png
+  bw2-viewer FILE.ter --hand X Z SECONDI USCITA.png
   bw2-viewer FILE.ter --check-audio
   bw2-viewer FILE.ter --screenshot | --screenshot-start | --screenshot-at X Z  USCITA.png"
             .into()),

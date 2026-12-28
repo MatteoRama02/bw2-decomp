@@ -4,8 +4,9 @@ use crate::{
     actors::Figure,
     body::{Body, Land},
     scene::Batch,
+    solids::turned,
 };
-use bw2_world::World;
+use bw2_world::{Pick, World};
 use glam::{Quat, Vec3};
 
 const MODEL: &str = "m_handposed";
@@ -19,6 +20,11 @@ const LIFT: f32 = 1.2;
 const SIZE: f32 = 0.000_32;
 /// Punto fra le dita, nel modello: il polso è nell'origine.
 const GRIP: Vec3 = Vec3::new(34.0, -240.0, -430.0);
+
+/// Un colpo più lento di così non sposta ciò che è fermo.
+const KNOCK: f32 = 5.0;
+/// Raggio del tronco rispetto alla chioma.
+const TRUNK: f32 = 0.12;
 
 const PERSON: (Vec3, Vec3) = (Vec3::new(-0.35, 0.0, -0.35), Vec3::new(0.35, 1.8, 0.35));
 
@@ -81,18 +87,23 @@ pub struct Hand {
 }
 
 fn kind(model: &str) -> Option<Kind> {
+    const HEAVY: [&str; 4] = ["m_rock", "m_boulder", "m_orerock", "m_moai"];
+    const PROPS: [&str; 7] = [
+        "_barrel", "_pot0", "_urn", "_bench", "_barrow", "_cart", "_ladder",
+    ];
+    let prop = || model.contains("_tf_") && PROPS.iter().any(|p| model.contains(p));
     if model.starts_with("m_tree") {
         Some(Kind::Tree)
-    } else if model.starts_with("m_rock") {
+    } else if HEAVY.iter().any(|h| model.starts_with(h)) || prop() {
         Some(Kind::Rock)
     } else {
         None
     }
 }
 
-/// Rotazione attorno alla verticale, dal coseno e dal seno usati per il disegno.
-fn turned(cos: f32, sin: f32) -> Quat {
-    Quat::from_rotation_y(-sin.atan2(cos))
+/// Vero per ciò che la mano può spostare.
+pub fn movable(model: &str) -> bool {
+    kind(model).is_some()
 }
 
 /// Distanza a cui un raggio entra nell'ellissoide inscritto in una scatola.
@@ -105,6 +116,25 @@ fn meets(from: Vec3, direction: Vec3, centre: Vec3, rotation: Quat, half: Vec3) 
     let root = b * b - a * c;
     let t = (-b - root.max(0.0).sqrt()) / a;
     (root >= 0.0 && t > 0.0).then_some(t)
+}
+
+/// Direzione dal secondo corpo al primo e profondità, se si compenetrano.
+fn overlap(a: &Body, b: &Body) -> Option<(Vec3, f32)> {
+    // Dell'altro conta il punto più vicino sul suo asse più lungo: tronchi e persone sono alti.
+    let longest = [Vec3::X, Vec3::Y, Vec3::Z]
+        .into_iter()
+        .max_by(|x, y| x.dot(b.half).total_cmp(&y.dot(b.half)))?;
+    let axis = b.rotation * longest;
+    let thick = b
+        .half
+        .min_element()
+        .max(b.half.dot(Vec3::ONE - longest) / 2.0);
+    let room = (longest.dot(b.half) - thick).max(0.0);
+    let core = b.position + axis * (a.position - b.position).dot(axis).clamp(-room, room);
+    let gap = a.position - core;
+    let n = gap.normalize_or(Vec3::Y);
+    let depth = a.extent(n) + thick - gap.length();
+    (depth > 0.0).then_some((n, depth))
 }
 
 /// Bersaglio trovabile: dove sta e quanto è grande.
@@ -180,6 +210,154 @@ impl Hand {
         best.1
     }
 
+    /// Stacca un oggetto dell'isola: da ora si muove da solo.
+    fn uproot(&mut self, s: usize, i: usize) -> usize {
+        let stock = &mut self.stock[s];
+        let instance = stock.placed.swap_remove(i);
+        let (position, rotation, half) = Self::stock_place(stock, &instance);
+        let kind = kind(&stock.model).unwrap_or(Kind::Rock);
+        self.taken.push((stock.model.clone(), instance));
+        self.loose.push(Loose {
+            kind,
+            thing: None,
+            model: stock.model.clone(),
+            scale: instance[3],
+            centre: (stock.bounds.0 + stock.bounds.1) / 2.0,
+            body: Body {
+                floats: kind == Kind::Tree || stock.model.contains("_barrel"),
+                ..Body::new(position, rotation, half)
+            },
+            landing: None,
+            impact: 0.0,
+        });
+        self.loose.len() - 1
+    }
+
+    /// Prende in carico un oggetto degli script.
+    fn adopt(&mut self, id: u32, pick: Pick, f: &Figure, bounds: Bounds) -> usize {
+        let kind = match pick {
+            Pick::Person => Kind::Person,
+            Pick::Animal => Kind::Animal,
+            Pick::Object => Kind::Rock,
+        };
+        let person = kind == Kind::Person;
+        let (position, rotation, half) = thing_place(f, person, bounds);
+        let (lo, hi) = thing_bounds(f, person, bounds);
+        self.loose.push(Loose {
+            kind,
+            thing: Some(id),
+            model: f.model.clone(),
+            scale: f.scale,
+            centre: (lo + hi) / 2.0,
+            body: Body {
+                upright: matches!(kind, Kind::Person | Kind::Animal),
+                ..Body::new(position, rotation, half)
+            },
+            landing: None,
+            impact: 0.0,
+        });
+        self.loose.len() - 1
+    }
+
+    /// Urti fra ciò che vola e il resto: altri oggetti mossi, alberi, rocce e persone.
+    fn collide(&mut self, figures: &[Figure], world: Option<&World>, bounds: Bounds) {
+        for i in 0..self.loose.len() {
+            if self.held == Some(i) || self.loose[i].body.asleep {
+                continue;
+            }
+            for j in 0..self.loose.len() {
+                // Due corpi in volo si urtano una volta sola.
+                let done = j < i && !self.loose[j].body.asleep;
+                if i == j || self.held == Some(j) || done {
+                    continue;
+                }
+                let target = self.loose[j].body.clone();
+                if let Some((n, depth)) = overlap(&self.loose[i].body, &target) {
+                    self.strike(i, j, n, depth);
+                }
+            }
+            self.collide_stock(i);
+            let Some(world) = world else { continue };
+            for f in figures.iter().filter(|f| f.person) {
+                let Some(id) =
+                    f.id.filter(|&id| self.loose.iter().all(|l| l.thing != Some(id)))
+                else {
+                    continue;
+                };
+                let (position, rotation, half) = thing_place(f, true, bounds);
+                let hit = overlap(&self.loose[i].body, &Body::new(position, rotation, half));
+                let pick = world.things().get(&id).and_then(|t| t.pickable());
+                if let (Some((n, depth)), Some(pick)) = (hit, pick) {
+                    if self.loose[i].body.velocity.dot(-n) > KNOCK {
+                        let j = self.adopt(id, pick, f, bounds);
+                        self.strike(i, j, n, depth);
+                    }
+                }
+            }
+        }
+    }
+
+    fn collide_stock(&mut self, i: usize) {
+        let mut hits = Vec::new();
+        let body = &self.loose[i].body;
+        let reach = body.half.max_element();
+        for (s, stock) in self.stock.iter().enumerate() {
+            let (lo, hi) = stock.bounds;
+            let size = (hi - lo).length();
+            for (k, placed) in stock.placed.iter().enumerate() {
+                let far = (placed[0] - body.position.x).hypot(placed[2] - body.position.z);
+                if far > size * placed[3] + reach {
+                    continue;
+                }
+                let (centre, rotation, mut half) = Self::stock_place(stock, placed);
+                if kind(&stock.model) == Some(Kind::Tree) {
+                    half *= Vec3::new(TRUNK, 1.0, TRUNK);
+                }
+                if let Some((n, depth)) = overlap(body, &Body::new(centre, rotation, half)) {
+                    hits.push((s, k, n, depth));
+                }
+            }
+        }
+        // Dall'ultimo: sradicare sposta gli indici successivi.
+        for (s, k, n, depth) in hits.into_iter().rev() {
+            let into = self.loose[i].body.velocity.dot(-n);
+            let (_, _, half) = Self::stock_place(&self.stock[s], &self.stock[s].placed[k]);
+            let mut target = Body::new(Vec3::ZERO, Quat::IDENTITY, half);
+            target.floats = kind(&self.stock[s].model) == Some(Kind::Tree);
+            if into > KNOCK && self.loose[i].body.mass() * into > target.mass() * 2.0 {
+                let j = self.uproot(s, k);
+                self.strike(i, j, n, depth);
+            } else {
+                let body = &mut self.loose[i].body;
+                body.position += n * depth * 0.5;
+                body.velocity += n * into.max(0.0) * 1.2;
+            }
+        }
+    }
+
+    /// Scambia la spinta fra due corpi; `n` va dal secondo al primo.
+    fn strike(&mut self, i: usize, j: usize, n: Vec3, depth: f32) {
+        let (a, b) = (&self.loose[i].body, &self.loose[j].body);
+        let (ma, mb) = (a.mass(), b.mass());
+        let share = mb / (ma + mb);
+        let into = (b.velocity - a.velocity).dot(n);
+        self.loose[i].body.position += n * depth * share * 0.5;
+        if into <= 0.0 {
+            return;
+        }
+        self.loose[i].body.velocity += n * into * 1.2 * share;
+        let hit = &mut self.loose[j];
+        let push = hit.body.velocity - n * into * 1.2 * (1.0 - share);
+        hit.impact = hit.impact.max(push.length());
+        hit.landing = None;
+        if hit.body.asleep && push.length() > 0.5 {
+            // Chi viene travolto si alza un poco da terra.
+            hit.body.throw(push + Vec3::Y * push.length() * 0.2);
+        } else if !hit.body.asleep {
+            hit.body.velocity = push;
+        }
+    }
+
     /// Prende ciò che sta sotto la mano; falso se non c'è niente da prendere.
     pub fn grab(&mut self, figures: &[Figure], world: Option<&mut World>, bounds: Bounds) -> bool {
         let over = self.over;
@@ -190,54 +368,14 @@ impl Hand {
             allowed = world.things().get(&id).and_then(|t| t.pickable());
         }
         let index = match over {
-            Some(Target::Stock(s, i)) => {
-                let stock = &mut self.stock[s];
-                let instance = stock.placed.swap_remove(i);
-                let (position, rotation, half) = Self::stock_place(stock, &instance);
-                let kind = kind(&stock.model).unwrap_or(Kind::Rock);
-                self.taken.push((stock.model.clone(), instance));
-                self.loose.push(Loose {
-                    kind,
-                    thing: None,
-                    model: stock.model.clone(),
-                    scale: instance[3],
-                    centre: (stock.bounds.0 + stock.bounds.1) / 2.0,
-                    body: Body {
-                        floats: kind == Kind::Tree,
-                        ..Body::new(position, rotation, half)
-                    },
-                    landing: None,
-                    impact: 0.0,
-                });
-                self.loose.len() - 1
-            }
+            Some(Target::Stock(s, i)) => self.uproot(s, i),
             Some(Target::Loose(i)) if self.loose[i].thing.is_none() || allowed.is_some() => i,
             Some(Target::Thing(id)) => {
-                let (Some(kind), Some(f)) = (allowed, figures.iter().find(|f| f.id == Some(id)))
-                else {
+                let figure = figures.iter().find(|f| f.id == Some(id));
+                let (Some(pick), Some(f)) = (allowed, figure) else {
                     return false;
                 };
-                let kind = match kind {
-                    bw2_world::Pick::Person => Kind::Person,
-                    bw2_world::Pick::Animal => Kind::Animal,
-                    bw2_world::Pick::Object => Kind::Rock,
-                };
-                let (position, rotation, half) = thing_place(f, kind == Kind::Person, bounds);
-                let (lo, hi) = thing_bounds(f, kind == Kind::Person, bounds);
-                self.loose.push(Loose {
-                    kind,
-                    thing: Some(id),
-                    model: f.model.clone(),
-                    scale: f.scale,
-                    centre: (lo + hi) / 2.0,
-                    body: Body {
-                        upright: matches!(kind, Kind::Person | Kind::Animal),
-                        ..Body::new(position, rotation, half)
-                    },
-                    landing: None,
-                    impact: 0.0,
-                });
-                self.loose.len() - 1
+                self.adopt(id, pick, f, bounds)
             }
             _ => return false,
         };
@@ -317,6 +455,7 @@ impl Hand {
             w.hand.over = self.over.and_then(|t| self.thing(t));
             w.hand.held = self.held.and_then(|i| self.loose[i].thing);
         }
+        self.collide(figures, world.as_deref(), bounds);
         self.move_loose(dt, land, figures, world);
         figures.extend(self.figure.clone());
     }
@@ -503,11 +642,15 @@ fn thing_place(f: &Figure, person: bool, bounds: Bounds) -> Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::solids::Solids;
 
-    const LAND: Land = Land {
-        height: &|_, _| 0.0,
-        water: -10.0,
-    };
+    fn on_land<T>(f: impl FnOnce(&Land) -> T) -> T {
+        f(&Land {
+            height: &|_, _| 0.0,
+            water: -10.0,
+            solids: &Solids::default(),
+        })
+    }
     const NONE: Bounds = &|_| None;
 
     fn hand(model: &str) -> Hand {
@@ -537,7 +680,7 @@ mod tests {
         let mut figures = Vec::new();
         for _ in 0..(seconds * 60.0) as u32 {
             figures.clear();
-            hand.advance(1.0 / 60.0, ray(to), &LAND, &mut figures, None, NONE);
+            on_land(|l| hand.advance(1.0 / 60.0, ray(to), l, &mut figures, None, NONE));
         }
         figures
     }
@@ -551,7 +694,7 @@ mod tests {
         let to = Vec3::new(10.0, 0.0, 5.0);
         let figures = step(&mut hand, to, 2.0);
         assert!(figures[0].position[1] > 0.5);
-        hand.release(&LAND);
+        on_land(|l| hand.release(l));
         let figures = step(&mut hand, to, 0.1);
         assert!(Vec3::from(figures[0].position).distance(to) < 0.2);
         assert!((figures[0].tilt * Vec3::Y).y > 0.99 && !hand.busy());
@@ -566,7 +709,7 @@ mod tests {
             step(&mut hand, Vec3::X * i as f32 * 0.5, 0.02);
         }
         let x = hand.point.x;
-        hand.release(&LAND);
+        on_land(|l| hand.release(l));
         assert!(hand.busy());
         let figures = step(&mut hand, Vec3::ZERO, 15.0);
         assert!(figures[0].position[0] > x + 5.0 && !hand.busy());
@@ -599,7 +742,7 @@ mod tests {
         let mut hand = Hand::new(&[]);
         let step = |hand: &mut Hand, world: &mut World, to| {
             let mut all = figures(world);
-            hand.advance(1.0 / 60.0, ray(to), &LAND, &mut all, Some(world), NONE);
+            on_land(|l| hand.advance(1.0 / 60.0, ray(to), l, &mut all, Some(world), NONE));
             all[0].clip.clone()
         };
         let belly = Vec3::Y * 0.9;
@@ -612,7 +755,7 @@ mod tests {
             assert_eq!(step(&mut hand, &mut world, to), "a_p_alive_in_hand_loop");
         }
         assert_eq!(world.hand.held, Some(id));
-        hand.release(&LAND);
+        on_land(|l| hand.release(l));
         assert_eq!(step(&mut hand, &mut world, to), "a_p_thrown");
         let mut seen = Vec::new();
         for _ in 0..1200 {
@@ -625,6 +768,29 @@ mod tests {
         let end = world.things()[&id].position;
         assert!(end[0] > 8.0 && end[1].abs() < 0.1, "{end:?}");
         assert!(!hand.busy() && hand.loose.is_empty());
+    }
+
+    #[test]
+    fn a_heavy_hit_uproots_and_a_light_one_does_not() {
+        for (size, falls) in [(2.0, true), (0.3, false)] {
+            let mut hand = hand("m_tree_test");
+            let start = Vec3::new(-8.0, 3.0, 0.0);
+            let mut body = Body::new(start, Quat::IDENTITY, Vec3::splat(size));
+            body.throw(Vec3::new(25.0, 2.0, 0.0));
+            hand.loose.push(Loose {
+                kind: Kind::Rock,
+                thing: None,
+                model: "m_rock_test".into(),
+                scale: 1.0,
+                centre: Vec3::ZERO,
+                body,
+                landing: None,
+                impact: 0.0,
+            });
+            step(&mut hand, Vec3::Z * 20.0, 10.0);
+            assert_eq!(hand.taken.len(), usize::from(falls), "{size}");
+            assert!(falls || hand.loose[0].body.position.x < 0.5);
+        }
     }
 
     #[test]

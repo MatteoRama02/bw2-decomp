@@ -1,5 +1,6 @@
 //! Corpi che cadono, rimbalzano e rotolano. Valori scelti a occhio, non quelli del gioco.
 
+use crate::solids::Solids;
 use glam::{Mat3, Quat, Vec3};
 
 const GRAVITY: f32 = 12.0;
@@ -17,6 +18,7 @@ const SLEEP_AFTER: f32 = 0.5;
 pub struct Land<'a> {
     pub height: &'a dyn Fn(f32, f32) -> f32,
     pub water: f32,
+    pub solids: &'a Solids,
 }
 
 impl Land<'_> {
@@ -97,13 +99,26 @@ impl Body {
     }
 
     pub fn advance(&mut self, dt: f32, land: &Land) {
-        let steps = (dt / STEP).ceil().max(1.0);
+        // In un passo nessuno avanza più di mezzo corpo, così non attraversa i muri.
+        let slowest = self.half.min_element() * 0.5 / self.velocity.length().max(1.0);
+        let steps = (dt / STEP.min(slowest)).ceil().max(1.0);
         for _ in 0..steps as u32 {
             if self.asleep {
                 return;
             }
             self.step(dt / steps, land);
         }
+    }
+
+    /// Quanto il corpo sporge dal centro in una direzione, come ellissoide.
+    pub fn extent(&self, direction: Vec3) -> f32 {
+        (self.half * (self.rotation.inverse() * direction)).length()
+    }
+
+    /// Pesa in proporzione al volume; il legno è più leggero della pietra.
+    pub fn mass(&self) -> f32 {
+        let density = if self.floats { 0.15 } else { 1.0 };
+        self.half.element_product() * density
     }
 
     /// Punti che possono toccare terra: gli estremi degli assi e otto spigoli smussati.
@@ -121,6 +136,24 @@ impl Body {
             .into_iter()
             .flat_map(move |a| [a * half, -a * half]);
         corners.chain(ends)
+    }
+
+    /// Urto contro qualcosa di fermo, in un punto dato rispetto al centro.
+    fn bump(&mut self, arm: Vec3, n: Vec3, inverse: &Mat3) {
+        let speed = self.velocity + self.spin.cross(arm);
+        let into = speed.dot(n);
+        if into >= 0.0 {
+            return;
+        }
+        let resist = |axis: Vec3| 1.0 + (*inverse * arm.cross(axis)).cross(arm).dot(axis);
+        let bounce = if into < -1.5 { BOUNCE } else { 0.0 };
+        let push = -(1.0 + bounce) * into / resist(n);
+        let slide = speed - n * into;
+        let along = slide.normalize_or_zero();
+        let grip = (slide.length() / resist(along)).min(push * FRICTION);
+        let impulse = n * push - along * grip;
+        self.velocity += impulse;
+        self.spin += *inverse * arm.cross(impulse);
     }
 
     fn step(&mut self, dt: f32, land: &Land) {
@@ -164,20 +197,12 @@ impl Body {
             let n = land.normal(p);
             touching = true;
             deepest = deepest.max(sunk * n.y);
-            let speed = self.velocity + self.spin.cross(arm);
-            let into = speed.dot(n);
-            if into >= 0.0 {
-                continue;
-            }
-            let resist = |axis: Vec3| 1.0 + (inverse * arm.cross(axis)).cross(arm).dot(axis);
-            let bounce = if into < -1.5 { BOUNCE } else { 0.0 };
-            let push = -(1.0 + bounce) * into / resist(n);
-            let slide = speed - n * into;
-            let along = slide.normalize_or_zero();
-            let grip = (slide.length() / resist(along)).min(push * FRICTION);
-            let impulse = n * push - along * grip;
-            self.velocity += impulse;
-            self.spin += inverse * arm.cross(impulse);
+            self.bump(arm, n, &inverse);
+        }
+        for c in land.solids.contacts(self) {
+            self.bump(c.point - self.position, c.normal, &inverse);
+            self.position += c.normal * c.depth * 0.5;
+            touching |= c.normal.y > 0.4;
         }
         if touching {
             self.position.y += deepest * 0.3;
@@ -199,10 +224,17 @@ impl Body {
 mod tests {
     use super::*;
 
-    const FLAT: Land = Land {
-        height: &|_, _| 0.0,
-        water: -100.0,
-    };
+    fn land<'a>(height: &'a dyn Fn(f32, f32) -> f32, water: f32, solids: &'a Solids) -> Land<'a> {
+        Land {
+            height,
+            water,
+            solids,
+        }
+    }
+
+    fn flat(solids: &Solids) -> Land<'_> {
+        land(&|_, _| 0.0, -100.0, solids)
+    }
 
     fn settle(body: &mut Body, land: &Land, seconds: f32) {
         for _ in 0..(seconds * 60.0) as u32 {
@@ -215,7 +247,7 @@ mod tests {
     fn a_thrown_rock_lands_ahead_and_stops() {
         let mut b = Body::new(Vec3::new(0.0, 3.0, 0.0), Quat::IDENTITY, Vec3::ONE);
         b.throw(Vec3::new(15.0, 8.0, 0.0));
-        settle(&mut b, &FLAT, 20.0);
+        settle(&mut b, &flat(&Solids::default()), 20.0);
         assert!(b.asleep, "{b:?}");
         assert!(
             (15.0..45.0).contains(&b.position.x) && b.position.z.abs() < 8.0,
@@ -229,7 +261,7 @@ mod tests {
         let half = Vec3::new(1.0, 5.0, 1.0);
         let mut b = Body::new(Vec3::new(0.0, 8.0, 0.0), Quat::IDENTITY, half);
         b.throw(Vec3::new(12.0, 5.0, 3.0));
-        settle(&mut b, &FLAT, 30.0);
+        settle(&mut b, &flat(&Solids::default()), 30.0);
         assert!((b.rotation * Vec3::Y).y.abs() < 0.4, "{b:?}");
         assert!(b.position.y < 2.0 && b.asleep, "{b:?}");
     }
@@ -240,14 +272,12 @@ mod tests {
         let mut b = Body::new(Vec3::Y * 10.0, Quat::IDENTITY, half);
         b.upright = true;
         b.throw(Vec3::new(5.0, 0.0, 0.0));
-        settle(&mut b, &FLAT, 10.0);
+        settle(&mut b, &flat(&Solids::default()), 10.0);
         assert_eq!(b.rotation, Quat::IDENTITY);
         assert!(b.asleep && (b.position.y - 0.9).abs() < 0.1, "{b:?}");
 
-        let sea = Land {
-            height: &|_, _| -50.0,
-            water: 0.0,
-        };
+        let none = Solids::default();
+        let sea = land(&|_, _| -50.0, 0.0, &none);
         let height = |floats| {
             let mut b = Body::new(Vec3::Y * 5.0, Quat::IDENTITY, Vec3::ONE);
             b.floats = floats;
@@ -260,11 +290,21 @@ mod tests {
     }
 
     #[test]
+    fn walls_stop_even_fast_small_things() {
+        let wall = Solids::wall(20.0);
+        for (size, speed) in [(1.0, 15.0), (0.2, 50.0), (3.0, 40.0)] {
+            let start = Vec3::new(0.0, 4.0, 0.0);
+            let mut b = Body::new(start, Quat::IDENTITY, Vec3::splat(size));
+            b.throw(Vec3::new(speed, 2.0, 0.0));
+            settle(&mut b, &flat(&wall), 15.0);
+            assert!(b.position.x < 20.0 && b.asleep, "{size} {speed} {b:?}");
+        }
+    }
+
+    #[test]
     fn a_ray_finds_ground_or_water() {
-        let hill = Land {
-            height: &|x, _| x - 20.0,
-            water: 0.0,
-        };
+        let none = Solids::default();
+        let hill = land(&|x, _| x - 20.0, 0.0, &none);
         let down = |x| hill.hit(Vec3::new(x, 100.0, 0.0), Vec3::NEG_Y).unwrap();
         assert!((down(50.0).y - 30.0).abs() < 0.1);
         assert!(down(5.0).y.abs() < 0.1);

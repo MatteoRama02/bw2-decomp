@@ -2,10 +2,11 @@ use crate::{
     audio::Audio,
     body::Land,
     camera::Camera,
-    hand::Hand,
+    hand::{movable, Hand},
     play::Show,
     render::{Extras, Renderer},
     scene::Scene,
+    solids::Solids,
     Result,
 };
 use bw2_formats::terrain::Terrain;
@@ -40,6 +41,7 @@ struct App {
     hand: Hand,
     ground: Rc<Terrain>,
     water: f32,
+    solids: Solids,
     /// Puntatore, da -1 a 1.
     pointer: Option<[f32; 2]>,
     last: Instant,
@@ -52,6 +54,7 @@ pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
     println!("Trascina il terreno (o usa il tasto destro) per guardare intorno");
     println!("Tieni premuto su un albero, una roccia o una persona per afferrare; lascia in movimento per lanciare");
     let hand = Hand::new(&scene.batches);
+    let solids = Solids::new(&scene.batches, movable);
     let (ground, water) = (scene.ground.clone(), scene.terrain.water);
     let mut app = App {
         camera: scene
@@ -67,6 +70,7 @@ pub fn run(scene: Scene, play: Option<(Show, Option<Audio>)>) -> Result<()> {
         hand,
         ground,
         water,
+        solids,
         pointer: None,
         last: Instant::now(),
         error: None,
@@ -135,6 +139,7 @@ impl App {
             &Land {
                 height: &height,
                 water: self.water,
+                solids: &self.solids,
             },
             &mut self.extras.figures,
             self.show.as_mut().map(Show::world),
@@ -194,6 +199,7 @@ impl App {
             self.hand.release(&Land {
                 height: &height,
                 water: self.water,
+                solids: &self.solids,
             });
         } else if let Some(g) = &mut self.gpu {
             let world = self.show.as_mut().map(Show::world);

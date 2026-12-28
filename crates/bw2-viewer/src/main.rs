@@ -11,6 +11,7 @@ mod objects;
 mod play;
 mod render;
 mod scene;
+mod solids;
 mod sprites;
 mod subtitle;
 mod texture;
@@ -151,7 +152,9 @@ fn try_hand(scene: Scene, (x, z): (f32, f32), seconds: f32, output: &str) -> Res
     let eye = at + glam::Vec3::new(0.0, 14.0, 24.0);
     let camera = Camera::from_map([eye.x, eye.y, eye.z, at.x + 6.0, at.y, at.z]);
     let ground = scene.ground.clone();
+    let solids = solids::Solids::new(&scene.batches, hand::movable);
     let land = body::Land {
+        solids: &solids,
         height: &|x, z| ground.elevation_at(x, z),
         water: scene.terrain.water,
     };

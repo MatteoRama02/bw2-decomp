@@ -26,7 +26,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Banche di suoni `.lug` | 29 banche, 11.146 campioni, tutti leggibili |
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
 | Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
-| Mano divina | Afferra, posa e lancia alberi, rocce, persone e animali. Ancora nessun urto contro edifici o altri oggetti |
+| Mano divina | Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
 | Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica completa, regole di gioco, IA della creatura | Da fare |
 
@@ -147,7 +147,7 @@ I file `.cue` segnano istanti delle musiche in millesimi di secondo: gli script 
 
 Il modello è `m_handposed.bwm`, una posa sola; quello articolato (`bhand.hbn`) non è ancora letto. Chi viene preso usa le animazioni originali `a_p_alive_in_hand_loop`, `a_p_thrown` e `a_p_landing_from_thrown`. Un albero posato con calma si ripianta, in acqua galleggia.
 
-Gravità, rimbalzo, attrito e forza del lancio sono scelti a occhio. Gli script sanno che cosa la mano indica, tiene o ha cliccato, e possono vietare di prendere un oggetto.
+Gli urti contro edifici e mura usano i triangoli dei modelli; fra oggetti mobili forme semplificate. Un colpo abbastanza forte sradica un albero o travolge una persona. Gravità, rimbalzo, attrito, pesi e forza del lancio sono scelti a occhio. Gli script sanno che cosa la mano indica, tiene o ha cliccato, e possono vietare di prendere un oggetto.
 
 ```sh
 # Prova senza finestra: lancia l'oggetto più vicino al punto X Z e fotografa dopo 3 secondi

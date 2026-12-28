@@ -261,7 +261,7 @@ fn matrix(k: &Key) -> Matrix {
 }
 
 /// Prima `b`, poi `a`.
-fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
+pub fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|r| {
         std::array::from_fn(|c| {
             let sum: f32 = (0..3).map(|i| a[r][i] * b[i][c]).sum();

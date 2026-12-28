@@ -1,13 +1,14 @@
-use crate::{actors::Studio, ground::Splat, mesh::Mesh, Result};
+use crate::{actors::Studio, ground::Splat, mesh::Mesh, solids::turned, Result};
 use bw2_formats::{
     archive::{Archive, Entry},
     effect::Effects,
     font::Font,
-    map::Map,
+    map::{Map, Object, ABODE},
     model::{self, Model, Vertex},
     terrain::Terrain,
     walls,
 };
+use bw2_world::Fixture;
 use glam::Vec3;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -67,6 +68,8 @@ pub struct Scene {
     pub font: Option<Font>,
     /// Effetti visivi e archivio delle loro texture.
     pub effects: Option<Effects>,
+    /// Edifici, alberi e campi che gli script possono cercare.
+    pub fixtures: Vec<Fixture>,
     pub effect_files: Option<(Archive<File>, Files)>,
     pub ground: Rc<Terrain>,
 }
@@ -135,6 +138,13 @@ pub fn select_meshes(model: &Model) -> Vec<(&model::Mesh, Detail)> {
     }
 }
 
+/// Posizione, scala, coseno e seno della rotazione.
+fn instance(o: &Object, terrain: &Terrain) -> [f32; 6] {
+    let (sin, cos) = o.rotation.sin_cos();
+    let y = terrain.elevation_at(o.x, o.z);
+    [o.x, y, o.z, o.scale, cos, sin]
+}
+
 impl Scene {
     pub fn load(path: &str) -> Result<Self> {
         let start = Instant::now();
@@ -149,6 +159,7 @@ impl Scene {
             studio: None,
             font: None,
             effects: None,
+            fixtures: Vec::new(),
             effect_files: None,
             ground: terrain.clone(),
         };
@@ -214,6 +225,48 @@ impl Scene {
         Ok(self)
     }
 
+    fn add_fixtures(
+        &mut self,
+        map: &Map,
+        terrain: &Terrain,
+        archive: &mut Archive<File>,
+        index: &Files,
+    ) -> Result<()> {
+        let mut doors: HashMap<&str, Option<Vec3>> = HashMap::new();
+        for site in &map.sites {
+            let parts = site.objects.iter();
+            let parts: Vec<_> = parts
+                .map(|o| (o.model.clone(), instance(o, terrain)))
+                .collect();
+            let mut door = None;
+            if let (ABODE, Some(o)) = (site.kind, site.objects.first()) {
+                if !doors.contains_key(o.model.as_str()) {
+                    let bytes = index.get(&format!("{}.bwm", o.model));
+                    let model = bytes.map(|e| archive.read(e)).transpose()?;
+                    let model = model.and_then(|b| Model::parse(&b).ok());
+                    let point = model.and_then(|m| {
+                        let door = m.points.into_iter().find(|p| p.name == "bws_ep_door")?;
+                        Some(Vec3::from(door.position))
+                    });
+                    doors.insert(&o.model, point);
+                }
+                let [x, y, z, scale, cos, sin] = parts[0].1;
+                door = doors[o.model.as_str()].map(|p| {
+                    let at = Vec3::new(x, y, z) + turned(cos, sin) * p * scale;
+                    [at.x, terrain.elevation_at(at.x, at.z), at.z]
+                });
+            }
+            self.fixtures.push(Fixture {
+                kind: site.kind,
+                position: [site.x, terrain.elevation_at(site.x, site.z), site.z],
+                built: site.built,
+                door,
+                parts,
+            });
+        }
+        Ok(())
+    }
+
     fn add_objects(
         &mut self,
         map: &Map,
@@ -223,16 +276,12 @@ impl Scene {
     ) -> Result<()> {
         let mut groups: BTreeMap<&str, Vec<[f32; 6]>> = BTreeMap::new();
         for o in &map.objects {
-            let (sin, cos) = o.rotation.sin_cos();
-            groups.entry(&o.model).or_default().push([
-                o.x,
-                terrain.elevation_at(o.x, o.z),
-                o.z,
-                o.scale,
-                cos,
-                sin,
-            ]);
+            groups
+                .entry(&o.model)
+                .or_default()
+                .push(instance(o, terrain));
         }
+        self.add_fixtures(map, terrain, &mut archive, index)?;
         let (mut placed, mut missing) = (0, Vec::new());
         for (name, instances) in groups {
             let Some(entry) = index.get(&format!("{name}.bwm")) else {

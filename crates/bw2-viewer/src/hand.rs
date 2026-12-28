@@ -3,6 +3,7 @@
 use crate::{
     actors::Figure,
     body::{Body, Land},
+    render::Renderer,
     scene::Batch,
     solids::turned,
 };
@@ -98,6 +99,21 @@ fn kind(model: &str) -> Option<Kind> {
         Some(Kind::Rock)
     } else {
         None
+    }
+}
+
+/// Un oggetto dell'isola preso dalla mano o dagli script va tolto da tutti gli altri elenchi.
+pub fn exchange(hand: &mut Hand, world: Option<&mut World>, renderer: &mut Renderer) {
+    for taken in &hand.taken {
+        renderer.take(&taken.0, &taken.1);
+    }
+    let by_hand = std::mem::take(&mut hand.taken);
+    if let Some(world) = world {
+        by_hand.iter().for_each(|t| world.forget(t));
+        for taken in world.taken() {
+            renderer.take(&taken.0, &taken.1);
+            hand.forget(&taken);
+        }
     }
 }
 
@@ -358,6 +374,13 @@ impl Hand {
         }
     }
 
+    /// Uno script ha preso in carico un oggetto dell'isola.
+    pub fn forget(&mut self, (model, instance): &Taken) {
+        for s in self.stock.iter_mut().filter(|s| s.model == *model) {
+            s.placed.retain(|p| p != instance);
+        }
+    }
+
     /// Prende ciò che sta sotto la mano; falso se non c'è niente da prendere.
     pub fn grab(&mut self, figures: &[Figure], world: Option<&mut World>, bounds: Bounds) -> bool {
         let over = self.over;
@@ -513,6 +536,8 @@ impl Hand {
             id: None,
             person: false,
             tilt: Quat::IDENTITY,
+            rise: 1.0,
+            tool: None,
         });
     }
 
@@ -589,6 +614,8 @@ impl Hand {
                         id: None,
                         person: false,
                         tilt: Quat::IDENTITY,
+                        rise: 1.0,
+                        tool: None,
                     });
                     let last = figures.len() - 1;
                     &mut figures[last]
@@ -739,6 +766,8 @@ mod tests {
                 id: Some(id),
                 person: true,
                 tilt: Quat::IDENTITY,
+                rise: 1.0,
+                tool: None,
             }]
         };
         let mut hand = Hand::new(&[]);

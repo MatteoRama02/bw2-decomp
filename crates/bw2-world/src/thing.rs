@@ -1,6 +1,6 @@
 //! Oggetti e personaggi creati dagli script.
 
-use crate::{Pick, Vec3};
+use crate::{Pick, Placed, Vec3};
 use bw2_script::vm::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -10,16 +10,23 @@ const ANGLE: u32 = 2;
 /// Lanciato, travolto o in caduta.
 const FLYING: u32 = 5;
 pub(crate) const IN_HAND: u32 = 9;
-const SCALE: u32 = 8;
+pub(crate) const SCALE: u32 = 8;
+/// Avanzamento della costruzione, da 0 a 1.
+pub(crate) const BUILT: u32 = 23;
 const SPEED: u32 = 12;
 /// Altezza sul terreno.
 const ALTITUDE: u32 = 25;
 const MARKER: u32 = 1;
+pub(crate) const ABODE: u32 = 2;
 const VILLAGER: u32 = 4;
 const CHILD: u32 = 5;
 const ANIMAL: u32 = 6;
 const MOBILE: u32 = 8;
+const RESOURCE: u32 = 16;
+pub(crate) const TREE: u32 = 22;
 const ROCK: u32 = 33;
+/// Secondi che un albero tagliato impiega a cadere.
+const FALL: f32 = 1.6;
 /// Tipo assegnato qui agli effetti: quello del gioco non è noto.
 const EFFECT: u32 = u32::MAX;
 const SCROLL: u32 = u32::MAX - 1;
@@ -32,12 +39,30 @@ const WALK_SPEED: f32 = 1.4;
 /// altrimenti sta su qualcos'altro.
 const SETTLE: f32 = 1.5;
 
+/// Attrezzo in mano, dedotto dall'animazione che lo accompagna; 47 è la mano vuota.
+pub(crate) fn tool(number: u32) -> Option<&'static str> {
+    Some(match number {
+        0 => "m_genericaxe",
+        3 => "m_genericsaw",
+        6 => "m_generichammer",
+        7 => "m_genericsledgehammer",
+        8 => "m_genericscythe",
+        _ => return None,
+    })
+}
+
 /// Effetti indicati con un numero di cui si conosce il nome.
 ///
 /// 306: il suo cerchio ha raggio 5 e gli script lo ingrandiscono di 5,5 attorno a un'area di
 /// raggio 27,5.
+///
+/// 325 è solo probabile: segna i punti da raggiungere, e il nome vuol dire proprio questo.
 pub(crate) fn numbered_effect(number: u32) -> Option<&'static str> {
-    (number == 306).then_some("gp_s_area.ves")
+    Some(match number {
+        306 => "gp_s_area.ves",
+        325 => "gp_s_script_target.ves",
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +122,20 @@ pub struct Thing {
     pub(crate) flying: Option<f32>,
     /// Riga dei testi da mostrare a chi lo indica.
     pub title: Option<usize>,
+    /// Attrezzo in mano.
+    pub tool: Option<&'static str>,
+    /// Pezzi uguali di cui è fatto, rispetto alla posizione; vuoto se è uno solo.
+    pub copies: Vec<Vec3>,
+    pub(crate) door: Option<Vec3>,
+    /// Altezza del raccolto, da 0 a 1.
+    pub(crate) growth: f32,
+    /// Secondi dall'inizio della caduta.
+    pub(crate) fall: Option<f32>,
+    /// Quantità depositate, per tipo di risorsa.
+    pub(crate) stock: BTreeMap<u32, f32>,
+    /// Finché è com'era sull'isola lo disegna l'isola.
+    pub(crate) still: Option<Vec<Placed>>,
+    pub(crate) home: Vec3,
     pub(crate) anim_speed: f32,
     pub(crate) properties: BTreeMap<u32, Value>,
     pub(crate) act: Option<Act>,
@@ -119,6 +158,14 @@ impl Thing {
             rooted: false,
             flying: None,
             title: None,
+            tool: None,
+            copies: Vec::new(),
+            door: None,
+            growth: 1.0,
+            fall: None,
+            stock: BTreeMap::new(),
+            still: None,
+            home: position,
             anim_speed: 1.0,
             properties: BTreeMap::new(),
             act: None,
@@ -173,6 +220,44 @@ impl Thing {
         }
     }
 
+    /// Parte che sporge dal terreno, da 0 a 1: case in costruzione e raccolti.
+    pub fn rise(&self) -> f32 {
+        let built = self.properties.get(&BUILT).map_or(1.0, |v| v.as_f32());
+        (built * self.growth).clamp(0.0, 1.0)
+    }
+
+    /// Quanto è caduto, in radianti: accelera fino a terra.
+    pub fn lean(&self) -> f32 {
+        let t = self.fall.map_or(0.0, |t| (t / FALL).min(1.0));
+        t * t * std::f32::consts::FRAC_PI_2
+    }
+
+    pub(crate) fn falling(&self) -> bool {
+        self.fall.is_some()
+    }
+
+    /// Lo disegna ancora l'isola.
+    pub fn is_still(&self) -> bool {
+        self.still.is_some()
+    }
+
+    pub(crate) fn stored(&self, resource: u32) -> f32 {
+        self.stock.get(&resource).copied().unwrap_or(0.0)
+    }
+
+    /// Deposita una risorsa e restituisce quanta ne ha accettata. I mucchi crescono con lei.
+    pub(crate) fn store(&mut self, resource: u32, amount: f32) -> f32 {
+        let held = self.stock.entry(resource).or_default();
+        *held = (*held + amount).max(0.0);
+        if self.kind == RESOURCE {
+            // Misure scelte a occhio: i due modelli hanno dimensioni molto diverse.
+            let full = if resource == 0 { 40000.0 } else { 600.0 };
+            let scale = (*held / full).cbrt().min(1.5);
+            self.properties.insert(SCALE, Value::float(scale));
+        }
+        amount
+    }
+
     pub(crate) fn forget_speed(&mut self) {
         self.properties.remove(&SPEED);
     }
@@ -205,6 +290,12 @@ impl Thing {
             ANGLE => {
                 let (sin, cos) = value.as_f32().to_radians().sin_cos();
                 self.facing = [sin, -cos];
+                return;
+            }
+            // Gli script aggiungono un po' alla volta e poi aspettano esattamente 1.
+            BUILT => {
+                let built = Value::float(value.as_f32().min(1.0));
+                self.properties.insert(id, built);
                 return;
             }
             ALTITUDE => {
@@ -254,6 +345,9 @@ impl Thing {
         clips: &HashMap<String, ClipInfo>,
         ground: Option<&dyn Fn(f32, f32) -> f32>,
     ) {
+        if let Some(t) = &mut self.fall {
+            *t += dt;
+        }
         if let Some(a) = &mut self.act {
             a.time += dt * self.anim_speed;
             let seconds = clips.get(&a.clip).map_or(0.0, |c| c.seconds);

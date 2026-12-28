@@ -8,7 +8,7 @@ use crate::{
     Result,
 };
 use bw2_formats::{
-    anim::{Library, IDENTITY},
+    anim::{multiply, Library, Matrix, IDENTITY},
     archive::Archive,
     model::{Mesh, Model, Weights},
 };
@@ -34,6 +34,19 @@ pub struct Figure {
     pub person: bool,
     /// Rotazione aggiunta a quella dello sguardo.
     pub tilt: Quat,
+    /// Parte che sporge dal terreno, da 0 a 1.
+    pub rise: f32,
+    /// Modello da tenere in mano.
+    pub tool: Option<&'static str>,
+}
+
+/// Osso `Weapon` nello scheletro delle persone, che ha 45 ossa.
+const WEAPON: usize = 1;
+const PERSON_BONES: usize = 45;
+
+/// Dagli assi e dall'origine di un osso alla matrice che moltiplica vettori colonna.
+fn columns(frame: &[[f32; 3]; 4]) -> Matrix {
+    std::array::from_fn(|row| std::array::from_fn(|column| frame[column][row]))
 }
 
 /// Aggiunge una rotazione alle righe della matrice di un osso.
@@ -96,6 +109,8 @@ struct Skin {
     /// Livelli di dettaglio, dal più fine; ogni parte ha la sua texture.
     levels: Vec<Vec<(Range<u32>, wgpu::BindGroup, bool)>>,
     bones: usize,
+    /// Posizione a riposo dell'osso che regge gli attrezzi.
+    grip: Option<Matrix>,
     radius: f32,
     bounds: (Vec3, Vec3),
 }
@@ -327,6 +342,7 @@ impl Actors {
             indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
             levels,
             bones: model.bone_count.max(1),
+            grip: model.bones.get(WEAPON).map(columns),
             bounds: levels_bounds,
             // Braccia e salti escono dalla posa di riposo: il margine è abbondante.
             radius: 1.5
@@ -355,12 +371,14 @@ impl Actors {
         self.shown.clear();
         let (mut bones, mut instances) = (Vec::<[f32; 4]>::new(), Vec::<u8>::new());
         for f in figures {
-            if !self.skins.contains_key(&f.model) {
-                let skin = self.load(device, queue, textures, &f.model);
-                if let Err(e) = &skin {
-                    eprintln!("{}: {e}", f.model);
+            for model in [Some(f.model.as_str()), f.tool].into_iter().flatten() {
+                if !self.skins.contains_key(model) {
+                    let skin = self.load(device, queue, textures, model);
+                    if let Err(e) = &skin {
+                        eprintln!("{model}: {e}");
+                    }
+                    self.skins.insert(model.to_owned(), skin.ok());
                 }
-                self.skins.insert(f.model.clone(), skin.ok());
             }
             let Some(Some(skin)) = self.skins.get(&f.model) else {
                 continue;
@@ -379,18 +397,30 @@ impl Actors {
                     |(l, c)| l.pose(&l.clips[c], f.time),
                 );
             let tilt = Mat3::from_quat(f.tilt);
+            let tool = f.tool.filter(|_| skin.bones == PERSON_BONES);
+            let tool = tool.and_then(|t| {
+                let held = self.skins.get(t)?.as_ref()?;
+                Some((t, held.levels.len(), multiply(&pose[WEAPON], &skin.grip?)))
+            });
             bones.extend(pose.into_iter().flat_map(|b| tilted(b, &tilt)));
             // I modelli guardano verso -z.
             let turn = [-f.facing[1], f.facing[0]];
             let [x, y, z] = f.position;
-            for v in [x, y, z, f.scale, turn[0], turn[1]] {
-                instances.extend(v.to_le_bytes());
-            }
-            instances.extend(base.to_le_bytes());
+            let sunk = (1.0 - f.rise) * skin.bounds.1.y * f.scale;
+            let place = [x, y - sunk, z, f.scale, turn[0], turn[1]];
             let distance = centre.distance(eye);
             let level = DETAIL.iter().filter(|&&d| distance > d).count();
-            self.shown
-                .push((f.model.clone(), level.min(skin.levels.len() - 1)));
+            let mut show = |model: &str, levels: usize, base: u32| {
+                place.iter().for_each(|v| instances.extend(v.to_le_bytes()));
+                instances.extend(base.to_le_bytes());
+                self.shown.push((model.to_owned(), level.min(levels - 1)));
+            };
+            show(&f.model, skin.levels.len(), base);
+            if let Some((model, levels, matrix)) = tool {
+                let base = bones.len() as u32;
+                bones.extend(tilted(matrix, &tilt));
+                show(model, levels, base);
+            }
         }
         if !self.shown.is_empty() {
             let size = bones.len() as u64 * 16;

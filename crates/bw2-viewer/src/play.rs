@@ -50,6 +50,7 @@ impl Show {
         }
         world.sounds.lengths = library.lengths();
         world.sounds.cues.clone_from(&library.cues);
+        world.fixtures.clone_from(&scene.fixtures);
         world.water = scene.terrain.water;
         let ground = scene.ground.clone();
         world.ground = Some(Box::new(move |x, z| ground.elevation_at(x, z)));
@@ -105,7 +106,7 @@ impl Show {
     pub fn frame(&self) -> (Camera, Extras) {
         let world = &self.game.world;
         let mut sprites = self.theatre.as_ref().map_or(Vec::new(), Theatre::sprites);
-        sprites.extend(self.hint());
+        sprites.extend(self.hints());
         let extras = Extras {
             fade: world.fade(),
             widescreen: world.widescreen,
@@ -140,31 +141,39 @@ impl Show {
         (!rows.is_empty()).then(|| rows.join("\n"))
     }
 
-    /// Mouse disegnato accanto alla mano, quando uno script suggerisce di premere.
-    fn hint(&self) -> Option<Sprite> {
+    /// Mouse disegnato accanto alla mano, o sopra un oggetto, quando uno script suggerisce di
+    /// premere.
+    fn hints(&self) -> Vec<Sprite> {
         let world = &self.game.world;
-        if !world.hand.suggests_press() || world.camera_taken {
-            return None;
+        if world.camera_taken {
+            return Vec::new();
         }
-        let at = glam::Vec3::from(world.hand.position);
-        let size = at.distance(world.view().eye.into()) * 0.035;
-        Some(Sprite {
-            texture: "handicons.dds".into(),
-            centre: at + glam::Vec3::Y * size * 5.0,
-            half: [size; 2],
-            angle: 0.0,
-            facing: Facing::Screen,
-            // Quattro per quattro riquadri. Il secondo della terza riga ha acceso il tasto
-            // destro: qui si afferra con il sinistro, quindi va specchiato.
-            uv: [0.5, 0.5, -0.25, 0.25],
-            colour: [1.0; 4],
-            blend: Blend::Over,
-        })
+        let hand = world.hand.suggests_press().then_some(world.hand.position);
+        let spots = hand.map(|p| (p, 5.0)).into_iter();
+        let spots = spots.chain(world.icons().map(|p| (p, 2.5)));
+        let eye = world.view().eye.into();
+        let sprite = |(at, above): ([f32; 3], f32)| {
+            let at = glam::Vec3::from(at);
+            let size = at.distance(eye) * 0.035;
+            Sprite {
+                texture: "handicons.dds".into(),
+                centre: at + glam::Vec3::Y * size * above,
+                half: [size; 2],
+                angle: 0.0,
+                facing: Facing::Screen,
+                // Quattro per quattro riquadri. Il secondo della terza riga ha acceso il tasto
+                // destro: qui si afferra con il sinistro, quindi va specchiato.
+                uv: [0.5, 0.5, -0.25, 0.25],
+                colour: [1.0; 4],
+                blend: Blend::Over,
+            }
+        };
+        spots.map(sprite).collect()
     }
 
     fn figures(&self) -> Vec<Figure> {
         let world = &self.game.world;
-        let figure = |(&id, t): (&u32, &Thing)| {
+        let figure = |(&id, t): (&u32, &Thing)| -> Option<Vec<Figure>> {
             let look = cast::look(t.kind, t.sub_kind, id);
             let model = match (&t.mesh, look) {
                 (Some(mesh), _) => mesh.as_str(),
@@ -190,7 +199,8 @@ impl Show {
                 (None, None, Some(look)) => (look.idle, now + id as f32 * 0.37),
                 (None, _, None) => ("", 0.0),
             };
-            Some(Figure {
+            let tilt = glam::Quat::from_rotation_x(-t.lean());
+            let figure = Figure {
                 model: model.to_owned(),
                 clip: clip.to_owned(),
                 time,
@@ -199,11 +209,24 @@ impl Show {
                 scale: t.scale(),
                 id: Some(id),
                 person: t.is_person(),
-                tilt: glam::Quat::IDENTITY,
-            })
+                tilt,
+                rise: t.rise(),
+                tool: t.tool,
+            };
+            if t.copies.is_empty() {
+                return Some(vec![figure]);
+            }
+            let copy = |offset: &[f32; 3]| Figure {
+                position: std::array::from_fn(|i| t.position[i] + offset[i]),
+                ..figure.clone()
+            };
+            Some(t.copies.iter().map(copy).collect())
         };
-        let things = world.things().iter().filter(|(_, t)| !t.limbo);
-        things.filter_map(figure).collect()
+        let things = world
+            .things()
+            .iter()
+            .filter(|(_, t)| !t.limbo && !t.is_still());
+        things.filter_map(figure).flatten().collect()
     }
 
     /// Elenca le funzioni del gioco che la scena ha chiesto e che non esistono ancora.

@@ -5,6 +5,7 @@
 //! [`World::missing`], così si vede sempre cosa manca.
 
 mod camera;
+mod fixture;
 mod hand;
 mod objectives;
 mod sound;
@@ -17,6 +18,7 @@ use bw2_script::{
 };
 pub use camera::{progress, Vec3, View, DEFAULT_LENS};
 use camera::{Glide, Path};
+pub use fixture::{Fixture, Placed};
 pub use hand::{Hand, Pick};
 pub use objectives::{Entry, Objectives};
 pub use sound::Sound;
@@ -62,6 +64,11 @@ pub struct World {
     /// Livello dell'acqua.
     pub water: f32,
     things: BTreeMap<u32, Thing>,
+    /// Oggetti dell'isola che nessuno script ha ancora cercato.
+    pub fixtures: Vec<Fixture>,
+    taken: Vec<Placed>,
+    /// Icone sopra gli oggetti: numero dell'icona e oggetto.
+    icons: BTreeMap<u32, u32>,
     pub hand: Hand,
     pub objectives: Objectives,
     /// Gli script possono nascondere l'elenco, o mostrarlo anche nelle scene.
@@ -109,6 +116,9 @@ impl World {
             persistent: HashMap::new(),
             water: f32::MIN,
             things: BTreeMap::new(),
+            fixtures: Vec::new(),
+            taken: Vec::new(),
+            icons: BTreeMap::new(),
             hand: Hand::default(),
             objectives: Objectives::default(),
             objectives_shown: true,
@@ -152,6 +162,12 @@ impl World {
     pub fn fade(&self) -> [f32; 4] {
         self.fade.value()
     }
+    /// Punti sopra cui mostrare un'icona.
+    pub fn icons(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let things = self.icons.values().filter_map(|t| self.things.get(t));
+        things.filter(|t| !t.limbo).map(|t| t.position)
+    }
+
     /// Elenco degli obiettivi, vuoto quando non va mostrato.
     pub fn visible_objectives(&self) -> Vec<Entry> {
         if !self.objectives_shown || (self.widescreen && !self.objectives_in_scenes) {
@@ -178,6 +194,7 @@ impl World {
             t.advance(dt * self.speed, &self.clips, self.ground.as_deref());
         }
         self.move_effects();
+        self.detach();
         self.fade.advance(dt);
         self.lens.advance(dt);
         self.roll.advance(dt);
@@ -222,7 +239,7 @@ impl World {
         for (id, place) in places {
             match (place, self.things.get_mut(&id)) {
                 (Some(p), Some(t)) => t.position = p,
-                _ => drop(self.things.remove(&id)),
+                _ => self.remove(id),
             }
         }
     }
@@ -248,11 +265,13 @@ impl World {
         self.things.get(&id).map_or([0.0; 3], |t| t.position)
     }
 
+    /// Un intero fra i due estremi, compresi: gli script lo confrontano con valori esatti.
     fn random(&mut self, low: f32, high: f32) -> f32 {
         self.random ^= self.random << 13;
         self.random ^= self.random >> 17;
         self.random ^= self.random << 5;
-        low + (high - low) * (self.random >> 8) as f32 / (1 << 24) as f32
+        let part = (self.random >> 8) as f32 / (1 << 24) as f32;
+        (low + ((high - low + 1.0) * part).floor()).min(high)
     }
 
     /// Una funzione sconosciuta tiene comunque in ordine la pila.
@@ -432,7 +451,8 @@ impl Host for World {
             "OBJECT_DELETE" => {
                 s.pop();
                 s.pop();
-                self.things.remove(&s.pop().bits);
+                let id = s.pop().bits;
+                self.remove(id);
             }
             "GET_POSITION" => {
                 let id = s.pop().bits;
@@ -681,7 +701,7 @@ impl Host for World {
             "STOP_PLAYING_VISUAL_EFFECT" => {
                 let id = s.pop().bits;
                 if self.things.get(&id).is_some_and(|t| t.effect.is_some()) {
-                    self.things.remove(&id);
+                    self.remove(id);
                 }
             }
             "VISUAL_EFFECT_POSITION" => {
@@ -700,6 +720,89 @@ impl Host for World {
                 let id = self.new_id();
                 self.things.insert(id.bits, thing);
                 s.push(id);
+            }
+            "CALL_NEAR" => {
+                // Gli ultimi due valori sono quasi sempre zero: significato ignoto.
+                s.pop();
+                s.pop();
+                let (reach, at) = (number(s), s.pop_vector());
+                let (sub, kind) = (s.pop().bits, s.pop().bits);
+                let id = self.nearest(kind, sub, at, reach);
+                s.push(Value {
+                    bits: id.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GET_OBJECT_EP" => {
+                // Il primo valore sceglie forse un altro ingresso: qui è sempre la porta.
+                let id = s.pop().bits;
+                s.pop();
+                let door = self.things.get(&id).and_then(|t| t.door);
+                s.push_vector(door.unwrap_or_else(|| self.position(id)));
+            }
+            "SET_FIELD_HEIGHT" => {
+                let growth = number(s).clamp(0.0, 1.0);
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.growth = growth;
+                }
+            }
+            "ADD_RESOURCE" => {
+                let (id, amount, kind) = (s.pop().bits, number(s), s.pop().bits);
+                let thing = self.things.get_mut(&id);
+                let added = thing.map_or(0.0, |t| t.store(kind, amount));
+                s.push(Value::float(added));
+            }
+            "GET_RESOURCE" => {
+                let (id, kind) = (s.pop().bits, s.pop().bits);
+                let thing = self.things.get(&id);
+                s.push(Value::float(thing.map_or(0.0, |t| t.stored(kind))));
+            }
+            "SET_OBJECT_CARRYING" => {
+                let tool = thing::tool(s.pop().bits);
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.tool = tool;
+                }
+            }
+            "SET_HEADING_AND_SPEED" => {
+                (0..3).for_each(|_| {
+                    s.pop();
+                });
+                let (_speed, to) = (s.pop(), s.pop_vector());
+                match self.things.get_mut(&s.pop().bits) {
+                    // Un albero spinto non parte: cade.
+                    Some(t) if t.kind == thing::TREE => {
+                        t.face(to);
+                        t.fall = Some(0.0);
+                    }
+                    _ => *self.missing.entry(id).or_default() += 1,
+                }
+            }
+            "GET_NAV_STATE" => {
+                let walking = self.things.get(&s.pop().bits);
+                let walking = walking.is_some_and(|t| t.walk.is_some());
+                s.push(Value::int(i32::from(walking)));
+            }
+            "STOP_OBJECT_MOVING" => {
+                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                    t.walk = None;
+                }
+            }
+            "POSSITION_ON_LAND" => {
+                let [x, y, z] = s.pop_vector();
+                let ground = self.ground.as_ref().map_or(y, |g| g(x, z));
+                s.push(Value::bool(ground > self.water));
+            }
+            "CREATE_WORLD_ICON" => {
+                (0..3).for_each(|_| {
+                    s.pop();
+                });
+                let (thing, _style) = (s.pop().bits, s.pop());
+                let id = self.new_id();
+                self.icons.insert(id.bits, thing);
+                s.push(id);
+            }
+            "REMOVE_WORLD_ICON" => {
+                self.icons.remove(&s.pop().bits);
             }
             "CREATE_HIGHLIGHT" => {
                 // Gli ultimi due valori sono sempre -1.

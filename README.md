@@ -2,11 +2,11 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**, tranne un primo tutorial: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**, tranne i primi due tutorial: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 73,8%, funzioni riscritte 10,1%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 74,6%, funzioni riscritte 11,1%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 112 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 123 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano eserciti e creatura |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -27,7 +27,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Testi `bw2text.bin` | 14.890 testi, collegati agli script e alle voci |
 | Caratteri `.fnt` e `.met` | Letti tutti, usati per i sottotitoli |
 | Mano divina | Afferra, posa e lancia alberi, rocce, arredi, persone e animali, che urtano edifici, mura e altri oggetti. Nulla si rompe ancora |
-| Tutorial giocabili | Il primo, «Tutorial raccolta oggetti» (isola 1): pergamena, obiettivi, consigli e tributi. Mancano i filmati e i consiglieri in scena |
+| Tutorial giocabili | I primi due dell'isola 1, «Tutorial raccolta oggetti» e «Tutorial sui cittadini»: pergamene, obiettivi, consigli, tributi e quattro mestieri. Mancano i filmati e i consiglieri in scena |
 | Suoni d'ambiente, musica dinamica | Da fare |
 | Fisica completa, regole di gioco, IA della creatura | Da fare |
 
@@ -144,13 +144,15 @@ I file `.cue` segnano istanti delle musiche in millesimi di secondo: gli script 
 ./target/release/bw2-viewer percorso/Land8.ter --play percorso/Land8.chl OB_GratefulBaron 40 scena.wav
 ```
 
-## Primo tutorial giocabile
+## Tutorial giocabili
 
 ```sh
-./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl Land1PickupTutorial
+./target/release/bw2-viewer percorso/Land1.ter --play percorso/Land1.chl Land1PickupTutorial,Land1VillagerTutorial
 ```
 
-È lo script originale: clicca la pergamena di bronzo, poi porta le cinque rocce fuori dal cerchio rosso. Obiettivi e tributi sono in alto a sinistra, i consigli hanno voce e sottotitoli. Gli obiettivi risultano raggiunti quando gli script portano a 1 il loro valore: è dedotto dall'uso, come il nome dell'effetto numero 306, l'unico riconosciuto fra quelli indicati con un numero (il suo cerchio coincide con l'area controllata dallo script).
+Sono gli script originali. Nel primo clicca la pergamena di bronzo, poi porta le cinque rocce fuori dal cerchio rosso. Finito quello, al villaggio compare la seconda pergamena: prendi un uomo alla volta e lascialo su una zona evidenziata per farne un contadino, un taglialegna, un costruttore o un procreatore. Obiettivi e tributi sono in alto a sinistra, i consigli hanno voce e sottotitoli. Gli obiettivi risultano raggiunti quando gli script portano a 1 il loro valore: è dedotto dall'uso, come i nomi degli effetti numero 306 (il suo cerchio coincide con l'area controllata dallo script) e 325, meno sicuro.
+
+Gli script cercano case, alberi e campi dell'isola (`CALL_NEAR`) e da allora li comandano: il campo si abbassa con il raccolto, l'albero tagliato cade, la casa sale dal terreno man mano che procede il lavoro. La porta è il punto `bws_ep_door` dentro il modello; gli attrezzi seguono l'osso `Weapon` dello scheletro, e quale numero sia quale attrezzo è dedotto dall'animazione che lo accompagna. Il modo in cui la casa cresce e la misura dei mucchi di cibo e legno sono scelti a occhio. Finiti i lavori, il consigliere continua ogni tanto a dire di raccogliere il cittadino: lo script lo prevede anche per chi è già rientrato in casa, ma non sappiamo se nell'originale si sentisse.
 
 Lo stesso si può provare senza finestra: ogni mossa ha un istante, il punto in cui premere e, se serve, quello in cui lasciare.
 

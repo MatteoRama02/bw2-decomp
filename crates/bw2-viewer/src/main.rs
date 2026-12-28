@@ -254,16 +254,22 @@ fn rehearse(
         solids: &solids,
     };
     let spot = |[x, z]: [f32; 2]| glam::Vec3::new(x, ground.elevation_at(x, z) + 0.5, z);
-    let first = spot(moves.first().ok_or("nessuna mossa")?.from);
-    let eye = first + glam::Vec3::new(0.0, 45.0, 45.0);
-    let free = Camera::from_map([eye.x, eye.y, eye.z, first.x, first.y, first.z]);
+    let first = moves.first().ok_or("nessuna mossa")?;
+    let watch = |m: &Move| {
+        let at = spot(m.from);
+        let eye = at + glam::Vec3::new(0.0, 30.0, 30.0);
+        Camera::from_map([eye.x, eye.y, eye.z, at.x, at.y, at.z])
+    };
+    let mut free = watch(first);
     let mut stage = Stage::new(scene)?;
     let mut frame = (free, Extras::default());
     let (mut said, mut listed) = (None, None);
     for i in 0..(seconds / DT) as u32 {
         let now = i as f32 * DT;
         let filmed = show.holds_camera();
+        let turn = moves.iter().rfind(|m| m.at <= now).unwrap_or(first);
         if !filmed {
+            free = watch(turn);
             show.look(&free);
         }
         show.advance(DT)?;
@@ -279,11 +285,9 @@ fn rehearse(
                 listed.as_deref().unwrap_or("-").replace('\n', " | ")
             );
         }
-        let turn = moves.iter().rfind(|m| m.at <= now);
-        let aim = turn.or(moves.first()).map_or(first, |m| {
-            let t = ((now - m.at - PRESS) / CARRY).clamp(0.0, 1.0);
-            spot(m.from).lerp(spot(m.to), t)
-        });
+        let t = ((now - turn.at - PRESS) / CARRY).clamp(0.0, 1.0);
+        let aim = spot(turn.from).lerp(spot(turn.to), t);
+        let eye = free.eye;
         let ray = (!show.holds_camera()).then(|| (eye, (aim - eye).normalize()));
         let bounds = |m: &str| stage.renderer.bounds(m);
         let world = Some(show.world());
@@ -300,9 +304,7 @@ fn rehearse(
                 hand.release(&land);
             }
         }
-        for (model, instance) in hand.taken.drain(..) {
-            stage.renderer.take(&model, &instance);
-        }
+        hand::exchange(&mut hand, Some(show.world()), &mut stage.renderer);
         // Ogni tanto si disegna: è così che si caricano i modelli e le loro misure.
         if i % 10 == 0 {
             stage.draw(&frame);
@@ -393,7 +395,11 @@ fn run() -> Result<()> {
             }
             (0..steps).try_for_each(|_| show.advance(1.0 / 60.0))?;
             show.report();
-            screenshot(scene, show.frame(), output)
+            let mut stage = Stage::new(scene)?;
+            for (model, instance) in show.world().taken() {
+                stage.renderer.take(&model, &instance);
+            }
+            stage.save(&show.frame(), output)
         }
         [file, "--play", script_file, script, "--moves", list, seconds, output] => {
             let scene = Scene::load(file)?.with_actors(file)?;

@@ -42,6 +42,13 @@ pub struct Weights {
     pub weights: [f32; 4],
 }
 
+/// Un punto con un nome, come la porta di una casa: `bws_ep_door`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point {
+    pub name: String,
+    pub position: [f32; 3],
+}
+
 #[derive(Debug, Clone)]
 pub struct Model {
     pub materials: Vec<Material>,
@@ -49,6 +56,9 @@ pub struct Model {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u16>,
     pub bone_count: usize,
+    /// Posizione a riposo di ogni osso: tre assi e l'origine.
+    pub bones: Vec<[[f32; 3]; 4]>,
+    pub points: Vec<Point>,
     /// Uno per vertice nei modelli con scheletro, altrimenti vuoto.
     pub skin: Vec<Weights>,
 }
@@ -124,6 +134,28 @@ impl Model {
                 parts,
             });
         }
+        let frame = |at: usize| -> Result<[[f32; 3]; 4], Error> {
+            let b = slice(d, at, 48)?;
+            Ok(std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    let v = &b[(i * 3 + j) * 4..];
+                    f32::from_le_bytes([v[0], v[1], v[2], v[3]])
+                })
+            }))
+        };
+        let mut bones = Vec::new();
+        for i in 0..bone_count {
+            bones.push(frame(next_part + i * 48)?);
+        }
+        let first_point = next_part + bone_count * 48;
+        let mut points = Vec::new();
+        for i in 0..n(92)? {
+            let at = first_point.saturating_add(i * 304);
+            points.push(Point {
+                name: fixed_name(slice(d, at.saturating_add(48), 256)?).to_lowercase(),
+                position: frame(at)?[3],
+            });
+        }
         // Dichiarazione: numero di elementi, poi coppie (uso, tipo). Nella versione 5 non c'è
         // e il formato è sempre posizione, normale, coordinate della texture.
         let mut kinds = vec![(0, 2), (1, 2), (2, 1)];
@@ -195,6 +227,8 @@ impl Model {
             vertices,
             indices,
             bone_count,
+            bones,
+            points,
             skin,
         })
     }

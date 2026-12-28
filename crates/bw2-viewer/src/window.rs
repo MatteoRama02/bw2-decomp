@@ -2,7 +2,7 @@ use crate::{
     audio::Audio,
     body::Land,
     camera::Camera,
-    hand::{movable, Hand},
+    hand::{exchange, movable, Hand},
     play::Show,
     render::{Extras, Renderer},
     scene::Scene,
@@ -145,6 +145,8 @@ impl App {
             self.show.as_mut().map(Show::world),
             &|m| g.renderer.bounds(m),
         );
+        let world = self.show.as_mut().map(Show::world);
+        exchange(&mut self.hand, world, &mut g.renderer);
         g.window
             .set_cursor_visible(filmed || self.pointer.is_none());
         Ok(())
@@ -205,9 +207,6 @@ impl App {
             let world = self.show.as_mut().map(Show::world);
             let bounds = |m: &str| g.renderer.bounds(m);
             self.dragging = !self.hand.grab(&self.extras.figures, world, &bounds);
-            for (model, instance) in self.hand.taken.drain(..) {
-                g.renderer.take(&model, &instance);
-            }
         }
         self.wake();
     }

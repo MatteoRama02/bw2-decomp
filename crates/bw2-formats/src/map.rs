@@ -17,6 +17,21 @@ pub struct Object {
     pub scale: f32,
 }
 
+/// Numeri con cui gli script indicano questi tipi.
+pub const ABODE: u32 = 2;
+pub const TREE: u32 = 22;
+pub const FIELD: u32 = 35;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Site {
+    pub kind: u32,
+    /// Avanzamento dei lavori, da 0 a 1.
+    pub built: f32,
+    pub x: f32,
+    pub z: f32,
+    pub objects: Vec<Object>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Map {
     pub objects: Vec<Object>,
@@ -24,6 +39,8 @@ pub struct Map {
     pub camera: Option<[f32; 6]>,
     /// Nomi senza un modello conosciuto, con il numero di oggetti.
     pub unresolved: BTreeMap<String, usize>,
+    /// Edifici, alberi e campi come li vedono gli script, cantieri compresi.
+    pub sites: Vec<Site>,
     towers: BTreeMap<u32, Tower>,
     segments: Vec<Segment>,
 }
@@ -108,6 +125,7 @@ impl Map {
         };
         let count = (side / WHEAT).ceil();
         let step = side / count;
+        let first = self.objects.len();
         for i in 0..(count * count) as usize {
             let (row, column) = ((i / count as usize) as f32, (i % count as usize) as f32);
             self.objects.push(Object {
@@ -117,6 +135,13 @@ impl Map {
                 ..centre.clone()
             });
         }
+        self.sites.push(Site {
+            kind: FIELD,
+            built: 1.0,
+            x: centre.x,
+            z: centre.z,
+            objects: self.objects[first..].to_vec(),
+        });
     }
 
     /// Aggiunge torri, porte e mura; i tracciati stanno nel file `.wal`.
@@ -147,9 +172,24 @@ impl Map {
         }
     }
 
+    /// Registra per gli script gli oggetti aggiunti da `first` in poi.
+    fn add_site(&mut self, kind: u32, built: f32, first: usize) {
+        let objects = self.objects[first..].to_vec();
+        if let Some(&Object { x, z, .. }) = objects.first() {
+            self.sites.push(Site {
+                kind,
+                built,
+                x,
+                z,
+                objects,
+            });
+        }
+    }
+
     pub fn parse(text: &str) -> Self {
         let mut map = Self::default();
         for (name, a) in text.lines().filter_map(command) {
+            let first = map.objects.len();
             match name {
                 "CREATE_TREE" => map.objects.extend((|| {
                     object(&a, 1, tree_model(a.get(2)?), number(&a, 4)?, number(&a, 5)?)
@@ -165,7 +205,11 @@ impl Map {
                     )
                 })()),
                 // Il nono argomento è l'avanzamento dei lavori: i cantieri non si disegnano.
-                "CREATE_BUILDING" if number(&a, 8).is_some_and(|built| built < 1.0) => {}
+                "CREATE_BUILDING" if number(&a, 8).is_some_and(|built| built < 1.0) => {
+                    map.add_named(&a, 1, 2, thousandths(&a, 3), thousandths(&a, 4));
+                    map.add_site(ABODE, number(&a, 8).unwrap_or(0.0), first);
+                    map.objects.truncate(first);
+                }
                 "CREATE_BUILDING"
                 | "CREATE_TOWN_CENTRE"
                 | "CREATE_EMBELLISHMENT"
@@ -184,6 +228,11 @@ impl Map {
                     let v: Vec<f32> = (0..6).filter_map(|i| number(&a, i)).collect();
                     map.camera = v.try_into().ok();
                 }
+                _ => {}
+            }
+            match name {
+                "CREATE_TREE" => map.add_site(TREE, 1.0, first),
+                "CREATE_BUILDING" | "CREATE_TOWN_CENTRE" => map.add_site(ABODE, 1.0, first),
                 _ => {}
             }
         }

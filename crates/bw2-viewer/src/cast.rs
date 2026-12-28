@@ -1,6 +1,8 @@
 //! Quale modello e quali animazioni usa ogni personaggio creato dagli script.
 
 /// Tipi di oggetto degli script.
+const RESOURCE: u32 = 16;
+const TREE: u32 = 22;
 const FEATURE: u32 = 3;
 const VILLAGER: u32 = 4;
 const CHILD: u32 = 5;
@@ -171,6 +173,10 @@ const ANIMALS: [Look; 24] = [
 /// Mancano quelli che resterebbero indovinati.
 pub fn prop(kind: u32, sub_kind: u32) -> Option<&'static str> {
     Some(match (kind, sub_kind) {
+        (RESOURCE, 0) => "m_genericgrainpile",
+        (RESOURCE, 1) => "m_genericwood",
+        // L'unico tipo usato sta su un'isola di sole palme.
+        (TREE, 7) => "m_tree_palm",
         (FEATURE, 86) => "m_aztec_oilrefinery",
         (FEATURE, 87) => "m_aztec_oilpump",
         (FEATURE, 101) => "m_7samurai_base",

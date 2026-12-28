@@ -1,5 +1,5 @@
 use bw2_script::vm::{Host, Stack, Value};
-use bw2_world::{progress, ClipInfo, Sound, World};
+use bw2_world::{progress, ClipInfo, Fixture, Sound, World};
 
 fn call(w: &mut World, id: u32, arguments: &[f32]) -> Stack {
     let mut s = Stack::default();
@@ -516,4 +516,113 @@ fn scripts_know_what_is_held_or_flying() {
     assert_eq!(read(&mut w, 12), Value::float(20.0));
     w.free(me.bits);
     assert_eq!(read(&mut w, 5), Value::bool(false));
+}
+
+fn fixture(kind: u32, x: f32, built: f32) -> Fixture {
+    let model = format!("m_{kind}_{x}");
+    Fixture {
+        kind,
+        position: [x, 0.0, 0.0],
+        built,
+        door: Some([x, 0.0, 2.0]),
+        parts: vec![(model, [x, 0.0, 0.0, 1.0, 1.0, 0.0])],
+    }
+}
+
+/// `CALL_NEAR` con qualunque sottotipo.
+fn call_near(w: &mut World, kind: i32, x: f32, reach: f32) -> Value {
+    let mut arguments = vec![Value::int(kind), Value::int(5000)];
+    arguments.extend(floats(&[x, 0.0, 0.0, reach, 0.0, 0.0]));
+    named(w, "CALL_NEAR", &arguments).pop()
+}
+
+#[test]
+fn scripts_find_what_stands_on_the_island() {
+    let mut w = world();
+    w.fixtures = vec![
+        fixture(22, 3.0, 1.0),
+        fixture(22, 8.0, 1.0),
+        fixture(2, 0.0, 1.0),
+    ];
+    assert_eq!(call_near(&mut w, 22, 100.0, 5.0).bits, 0);
+    let tree = call_near(&mut w, 22, 0.0, 10.0);
+    assert_eq!(w.things()[&tree.bits].position, [3.0, 0.0, 0.0]);
+    // Lo stesso albero resta lo stesso oggetto, e da ora lo disegna il mondo.
+    assert_eq!(call_near(&mut w, 22, 0.0, 10.0).bits, tree.bits);
+    assert_eq!(w.taken().len(), 1);
+    assert!(!w.things()[&tree.bits].is_still());
+    // Una casa finita resta disegnata con l'isola finché nessuno la cambia.
+    let house = call_near(&mut w, 2, 0.0, 5.0);
+    assert!(w.things()[&house.bits].is_still() && w.taken().is_empty());
+    let mut s = named(&mut w, "GET_OBJECT_EP", &[Value::float(1.0), house]);
+    assert_eq!(s.pop_vector(), [0.0, 0.0, 2.0]);
+    // Ciò che la mano ha portato via non si trova più.
+    w.forget(&("m_22_8".into(), [8.0, 0.0, 0.0, 1.0, 1.0, 0.0]));
+    assert!(w.fixtures.is_empty());
+}
+
+#[test]
+fn a_building_grows_to_exactly_one() {
+    let mut w = world();
+    w.fixtures = vec![fixture(2, 0.0, 0.01)];
+    let house = call_near(&mut w, 2, 0.0, 5.0);
+    let property = |w: &mut World| {
+        let mut s = named(w, "GET_PROPERTY", &[Value::int(23), house]);
+        s.pop().as_f32()
+    };
+    assert!(w.things()[&house.bits].rise() < 0.02);
+    for _ in 0..40 {
+        let built = property(&mut w) + 0.03;
+        let arguments = [Value::int(23), house, Value::float(built)];
+        named(&mut w, "SET_PROPERTY", &arguments);
+    }
+    assert_eq!(property(&mut w), 1.0);
+    assert_eq!(w.things()[&house.bits].rise(), 1.0);
+}
+
+#[test]
+fn a_felled_tree_falls_and_is_no_longer_found() {
+    let mut w = world();
+    w.fixtures = vec![fixture(22, 0.0, 1.0)];
+    let tree = call_near(&mut w, 22, 0.0, 5.0);
+    let mut arguments = vec![tree];
+    arguments.extend(floats(&[5.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0]));
+    named(&mut w, "SET_HEADING_AND_SPEED", &arguments);
+    assert_eq!(w.things()[&tree.bits].lean(), 0.0);
+    w.advance(5.0);
+    assert!((w.things()[&tree.bits].lean() - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+    assert_eq!(call_near(&mut w, 22, 0.0, 5.0).bits, 0);
+}
+
+#[test]
+fn random_numbers_are_whole_and_reach_both_ends() {
+    let mut w = world();
+    let drawn: Vec<f32> = (0..200)
+        .map(|_| {
+            let mut s = named(&mut w, "RANDOM", &floats(&[1.0, 3.0]));
+            s.pop().as_f32()
+        })
+        .collect();
+    assert!(drawn.iter().all(|v| [1.0, 2.0, 3.0].contains(v)));
+    assert!([1.0, 2.0, 3.0].iter().all(|v| drawn.contains(v)));
+}
+
+#[test]
+fn stores_remember_what_they_hold() {
+    let mut w = world();
+    let mut arguments = vec![Value::int(16), Value::int(1)];
+    arguments.extend(floats(&[0.0; 3]));
+    let store = named(&mut w, "CREATE", &arguments).pop();
+    for _ in 0..2 {
+        named(
+            &mut w,
+            "ADD_RESOURCE",
+            &[Value::int(1), Value::float(400.0), store],
+        );
+    }
+    let mut held = |kind| {
+        let mut s = named(&mut w, "GET_RESOURCE", &[Value::int(kind), store]);
+        s.pop().as_f32()
+    };
+    assert_eq!((held(1), held(0)), (800.0, 0.0));
 }

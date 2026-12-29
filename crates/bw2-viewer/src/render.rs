@@ -7,6 +7,7 @@ use crate::{
     objects::Objects,
     panel::Panel,
     scene::Scene,
+    sky::Light,
     sprites::Sprites,
     subtitle::{Place, Subtitles},
     texture::Textures,
@@ -21,6 +22,7 @@ pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Ciò che una scena aggiunge all'isola: personaggi, dissolvenza e bande.
 #[derive(Clone, Default)]
 pub struct Extras {
+    pub light: Light,
     pub fade: [f32; 4],
     pub widescreen: bool,
     pub figures: Vec<Figure>,
@@ -39,6 +41,7 @@ pub struct Renderer {
     water: wgpu::RenderPipeline,
     seabed: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
     objects: Objects,
     textures: Textures,
     actors: Option<Actors>,
@@ -79,7 +82,7 @@ impl Renderer {
             })
         };
         let globals = buffer(
-            &[0; 112],
+            &[0; 272],
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -218,6 +221,15 @@ impl Renderer {
                 None,
                 true,
             ),
+            sky: pipeline(
+                &pl,
+                "overlay_vs",
+                "sky_fs",
+                &[],
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                false,
+            ),
             overlay: pipeline(
                 &pl,
                 "overlay_vs",
@@ -289,6 +301,18 @@ impl Renderer {
         );
         data.extend([self.water_level, self.size.x, self.size.z, self.layer_count]);
         data.extend(extras.fade);
+        let l = &extras.light;
+        data.extend(matrix.inverse().to_cols_array());
+        for v in [
+            l.from.extend(0.0),
+            l.sun.extend(l.night),
+            l.colour.extend(0.0),
+            l.ambient.extend(0.0),
+            l.horizon.extend(0.0),
+            l.zenith.extend(0.0),
+        ] {
+            data.extend(v.to_array());
+        }
         queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&data));
         let mut objects = self.objects.prepare(queue, camera.eye, &matrix);
         if let Some(actors) = &mut self.actors {
@@ -323,12 +347,7 @@ impl Renderer {
                 view: colour,
                 resolve_target: Some(view),
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.42,
-                        g: 0.60,
-                        b: 0.78,
-                        a: 1.0,
-                    }),
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Discard,
                 },
             })],
@@ -344,6 +363,8 @@ impl Renderer {
             occlusion_query_set: None,
         });
         pass.set_bind_group(0, &self.bind, &[]);
+        pass.set_pipeline(&self.sky);
+        pass.draw(0..4, 0..1);
         pass.set_pipeline(&self.terrain);
         pass.set_bind_group(1, &self.ground, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));

@@ -296,6 +296,7 @@ impl World {
     pub fn let_go(&mut self, still: bool) -> Option<Vec3> {
         self.stop_building();
         self.put_down();
+        self.sky.let_go();
         // Trascinata, la bandiera si posa lasciando il tasto; altrimenti serve un altro clic.
         if !still {
             self.command();

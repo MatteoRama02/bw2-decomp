@@ -12,6 +12,7 @@ pub mod map;
 pub mod model;
 pub mod names;
 pub mod rle;
+pub mod sky;
 pub mod sound;
 pub mod terrain;
 pub mod text;

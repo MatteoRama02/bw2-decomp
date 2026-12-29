@@ -23,7 +23,7 @@ fn placed(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, place: vec4<f32>, turn: vec
 
 fn shade(c: vec3<f32>, normal: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
     let n = normalize(normal);
-    let light = vec3(1.5, 1.4, 1.2) * max(dot(n, normalize(SUN)), 0.0) + vec3(0.5, 0.56, 0.64) * (0.75 + 0.25 * n.y);
+    let light = vec3(1.5, 1.4, 1.2) * g.colour.rgb * max(dot(n, g.light.xyz), 0.0) + g.ambient.rgb * vec3(0.5, 0.56, 0.64) * (0.75 + 0.25 * n.y);
     return vec4(fog(c * light, world), 1.0);
 }
 @fragment fn object_fs(i: ObjectOut) -> @location(0) vec4<f32> {

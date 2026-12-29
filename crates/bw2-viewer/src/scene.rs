@@ -73,6 +73,8 @@ pub struct Scene {
     pub moves: String,
     /// Dimostrazioni della mano, per nome in minuscolo.
     pub demos: HashMap<String, Vec<bw2_formats::demo::Frame>>,
+    /// Cieli dei miracoli.
+    pub skies: HashMap<String, bw2_formats::sky::Sky>,
     /// Effetti visivi e archivio delle loro texture.
     pub effects: Option<Effects>,
     /// Edifici, alberi e campi che gli script possono cercare.
@@ -177,6 +179,7 @@ impl Scene {
             acts: String::new(),
             moves: String::new(),
             demos: HashMap::new(),
+            skies: HashMap::new(),
             effects: None,
             fixtures: Vec::new(),
             player_town: None,
@@ -284,6 +287,13 @@ impl Scene {
                     Err(_) if name == "tmgthrow" => {}
                     Err(e) => eprintln!("{name}: {e}"),
                 }
+            }
+        }
+        for name in ["volcano", "hurricane", "siren", "earthquake"] {
+            let file = format!("landscape/skysettings/{}.sky", name.to_uppercase());
+            if let Ok(bytes) = std::fs::read(data.join(file)) {
+                let sky = bw2_formats::sky::parse(&bytes)?;
+                self.skies.insert(name.to_owned(), sky);
             }
         }
         self.font = match (read("f1.met"), read("f1.fnt")) {

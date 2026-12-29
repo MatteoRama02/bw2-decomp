@@ -13,6 +13,7 @@ mod fixture;
 mod hand;
 mod migration;
 mod objectives;
+pub mod sky;
 mod sound;
 mod steer;
 mod tame;
@@ -71,8 +72,7 @@ pub struct World {
     /// Orologio di oggetti e personaggi, che può rallentare.
     motion: f32,
     speed: f32,
-    /// Ora del giorno, da 0 a 24.
-    hour: Glide<1>,
+    pub sky: sky::Sky,
     shake: f32,
     stored: Option<(Vec3, Vec3)>,
     /// Valori che gli script conservano fra un'isola e l'altra.
@@ -153,7 +153,7 @@ impl World {
             clock: 0.0,
             motion: 0.0,
             speed: 1.0,
-            hour: Glide::still([12.0]),
+            sky: Default::default(),
             shake: 0.0,
             stored: None,
             persistent: HashMap::new(),
@@ -246,7 +246,7 @@ impl World {
     pub fn advance(&mut self, dt: f32) {
         self.clock += dt;
         self.sounds.advance(dt);
-        self.hour.advance(dt);
+        self.sky.advance(dt);
         self.motion += dt * self.speed;
         for t in self.things.values_mut() {
             t.advance(dt * self.speed, &self.clips, self.ground.as_deref());
@@ -1108,6 +1108,7 @@ impl Host for World {
             "GET_TOTAL_STATISTIC" => match s.pop().bits {
                 54 => s.push(Value::float(self.hand.taps as f32)),
                 314 => s.push(Value::float(self.army.dropped as f32)),
+                341 => s.push(Value::float(self.sky.changes as f32)),
                 number => {
                     let total = self.steering.total(number);
                     if total.is_none() {
@@ -1724,12 +1725,25 @@ impl Host for World {
             // Una scena parte e finisce a velocità normale.
             "START_GAME_SPEED" | "END_GAME_SPEED" => self.speed = 1.0,
             "SET_GAMESPEED" => self.speed = number(s).max(0.0),
-            "SET_GAME_TIME" => self.hour = Glide::still([number(s)]),
+            "SET_GAME_TIME" => self.sky.set(number(s)),
             "MOVE_GAME_TIME" => {
                 let (seconds, to) = (number(s), number(s));
-                self.hour.go([to], seconds, (0.0, 0.0));
+                self.sky.go(to, seconds);
             }
-            "GET_GAME_TIME" => s.push(Value::float(self.hour.value()[0])),
+            "GAME_TIME_ON_OFF" => self.sky.run(s.pop().bits != 0),
+            "SKY_IS_IN_TRANSITION" => s.push(Value::bool(self.sky.moving())),
+            "HAND_OVER_SKY" => s.push(Value::bool(self.sky.pointed())),
+            "SET_DEFINED_SKY" => {
+                let (seconds, name) = (number(s), s.pop().bits);
+                let on = s.pop().bits != 0;
+                let name = if on {
+                    self.text(name)
+                } else {
+                    "default".into()
+                };
+                self.sky.define(&name, seconds);
+            }
+            "GET_GAME_TIME" => s.push(Value::float(self.sky.hour())),
             "SET_PERSISTENT_DATA" => {
                 let value = s.pop();
                 let name = self.text(s.pop().bits);

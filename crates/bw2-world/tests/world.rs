@@ -1892,3 +1892,24 @@ fn a_platoon_is_recruited_marches_and_takes_a_town() {
     assert!(!is(&mut w, "THING_VALID", &[men]));
     assert_eq!(platoon(&mut w).bits, 0);
 }
+
+#[test]
+fn scripts_learn_that_the_player_moved_the_sun() {
+    let mut w = world();
+    let read = |w: &mut World, name, args: &[Value]| named(w, name, args).pop().as_f32();
+    let changes = [Value::int(341)];
+    named(&mut w, "SET_GAME_TIME", &[Value::float(20.0)]);
+    named(&mut w, "GAME_TIME_ON_OFF", &[Value::bool(false)]);
+    assert!(!is(&mut w, "HAND_OVER_SKY", &[]));
+    w.sky.aim(Some(0.0));
+    assert!(is(&mut w, "HAND_OVER_SKY", &[]) && w.sky.hold());
+    w.sky.aim(Some(0.25));
+    assert_eq!(w.sundial().as_deref(), Some("23:00"));
+    assert_eq!(read(&mut w, "GET_TOTAL_STATISTIC", &changes), 0.0);
+    w.let_go(false);
+    assert_eq!(read(&mut w, "GET_TOTAL_STATISTIC", &changes), 1.0);
+    assert!(is(&mut w, "SKY_IS_IN_TRANSITION", &[]));
+    seconds(&mut w, 5.0);
+    assert!(!is(&mut w, "SKY_IS_IN_TRANSITION", &[]));
+    assert!((read(&mut w, "GET_GAME_TIME", &[]) - 23.0).abs() < 0.01);
+}

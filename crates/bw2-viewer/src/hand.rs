@@ -589,7 +589,7 @@ impl Hand {
                     _ => self.point.into(),
                 });
             }
-            if w.press(id) {
+            if w.press(id) || (over.is_none() && w.sky.hold()) {
                 return true;
             }
             if let Some(grain) = id.filter(|_| over.is_none()).and_then(|id| w.reap(id)) {
@@ -705,6 +705,15 @@ impl Hand {
         if ray.is_none() || emptied {
             self.velocity = Vec3::ZERO;
             self.release(land);
+        }
+        if let Some(w) = world.as_deref_mut() {
+            // Il cielo è ciò che resta quando non si incontra né terra né mare. Una volta preso,
+            // la mano può anche uscirne.
+            let sky = |(eye, d): &(Vec3, Vec3)| {
+                w.sky.held() || (self.held.is_none() && land.hit(*eye, *d).is_none())
+            };
+            let at = ray.filter(sky).map(|(_, d)| d.x.atan2(d.z));
+            w.sky.aim(at);
         }
         if let Some((eye, direction)) = ray {
             self.point_at(dt, eye, direction, land, figures, bounds);

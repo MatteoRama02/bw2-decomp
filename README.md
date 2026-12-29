@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 87,6%, funzioni riscritte 19,7%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 87,8%, funzioni riscritte 20,0%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 218 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 222 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Mancano gli eserciti |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -254,9 +254,13 @@ Sull'isola 3 (`Land3.ter`, `Land3.chl`) si segue il tutorial della città:
 17. clicca la pergamena degli obiettivi e apri il loro menu dalla Barra strumenti;
 18. completa il tutorial sulla Creatura e conquista gli altri villaggi: compare la pergamena d'oro per partire. Cliccala due volte e comincia l'isola 4.
 
+Il tutorial sull'ora è facoltativo.
+
 I Discepoli lavorano da soli e portano il raccolto al Magazzino. Il costo delle case viene dalle tabelle del gioco (`Data/Balance`); le altre quantità, i tempi, le distanze e il raggio dell'influenza sono scelti a occhio. I campi e gli alberi non si esauriscono, gli abitanti non mangiano e i bambini non crescono. Un cantiere cresce dal basso invece di usare le maschere originali. Quanto è maestosa una città si calcola dai valori degli edifici nelle tabelle, ma la formula è un'ipotesi: decide quando gli altri villaggi vogliono trasferirsi da noi.
 
 La Barra strumenti usa disegni, testi e prezzi originali; la disposizione è ricostruita. I tasti da F1 a F6 aprono i menu Costruzione, Statistiche, Creatura, Tributi, Miracoli e Obiettivi. Creatura e Miracoli sono vuoti, i sottomenu mancano. Si comprano e si costruiscono case ed edifici, ma per ora quelli diversi da case e Magazzino non hanno effetto sulla città. Tutto il resto (mura, porte, campi, miracoli, eserciti, decorazioni) si vede ma non è in vendita.
+
+Il sole sorge alle 3 e tramonta alle 21, come dicono gli script; di notte ci sono luna e stelle. Trascinando il cielo si sceglie l'ora: verso destra più tardi, verso sinistra prima. Lasciando il tasto il sole si sposta. Una giornata dura 48 minuti. Durata e colori sono scelti a occhio; quelli dei cieli dei miracoli vengono dai file `.sky` del gioco, interpretati dai valori. Nuvole, ombre e luci delle finestre mancano.
 
 Un doppio clic a terra avvicina la telecamera a quel punto; la distanza a cui si ferma è scelta a occhio.
 

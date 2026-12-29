@@ -8,6 +8,7 @@ use crate::{
     effects::{Blend, Facing, Sprite, Theatre},
     render::Extras,
     scene::Scene,
+    sky::Light,
     stage::{self, Stage},
     toolbar::{self, Bar, Words},
     Result,
@@ -78,6 +79,7 @@ pub struct Show {
     names: HashMap<String, usize>,
     theatre: Option<Theatre>,
     stage: Stage,
+    skies: HashMap<String, bw2_formats::sky::Sky>,
 }
 
 impl Show {
@@ -179,6 +181,7 @@ impl Show {
             lines,
             theatre,
             stage: Stage::default(),
+            skies: scene.skies.clone(),
         })
     }
 
@@ -234,7 +237,14 @@ impl Show {
         let mut figures = self.figures();
         let seconds = |clip: &str| Some(world.clips.get(clip)?.seconds);
         figures.extend(self.stage.figures(world, &camera, seconds));
+        let mut light = Light::at(world.sky.hour());
+        if let Some((name, much)) = world.sky.special() {
+            if let Some(sky) = self.skies.get(name) {
+                light = light.under(sky, much);
+            }
+        }
         let extras = Extras {
+            light,
             fade: world.fade(),
             widescreen: world.widescreen,
             figures,
@@ -274,6 +284,7 @@ impl Show {
         if world.tribute_shown && !world.widescreen {
             rows.push(format!("Tributi: {:.0}", world.tribute));
         }
+        rows.extend(world.sundial().map(|t| format!("Ora: {t}")));
         rows.extend(self.goals()?);
         (!rows.is_empty()).then(|| rows.join("\n"))
     }

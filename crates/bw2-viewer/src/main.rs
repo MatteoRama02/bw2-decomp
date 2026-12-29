@@ -13,6 +13,7 @@ mod panel;
 mod play;
 mod render;
 mod scene;
+mod sky;
 mod solids;
 mod sprites;
 mod stage;
@@ -283,7 +284,7 @@ struct Gesture {
 /// `40:967,1521>>940,1540` prende e lancia, `40:~967,1521>940,1540` prende chi è più vicino.
 /// La telecamera si muove premendo su un punto e trascinando di tanti punti dello schermo:
 /// `40:p967,1521>-300,0/2` sposta il terreno per due secondi, `r` gira attorno, `z` usa la
-/// rotellina per il primo dei due numeri. Con `@` il punto è sullo schermo, da -1 a 1.
+/// rotellina per il primo dei due numeri, `s` trascina il cielo. Con `@` il punto è sullo schermo, da -1 a 1.
 /// `40:d967,1521` è un doppio clic, `40:m` un clic sulla propria creatura e `40:m0.3/2` la
 /// strofina per due secondi a 0,3 radianti al secondo: piano è una carezza, forte uno schiaffo.
 /// `40:#tab3` preme sulla Barra strumenti.
@@ -332,7 +333,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
                 ..plain
             });
         }
-        if let Some(kind) = path.chars().next().filter(|c| "prz".contains(*c)) {
+        if let Some(kind) = path.chars().next().filter(|c| "przs".contains(*c)) {
             let (from, rest) = path[1..].split_once('>').ok_or("gesto senza misura")?;
             let (by, seconds) = rest.split_once('/').unwrap_or((rest, "1.5"));
             let steer = Gesture {
@@ -342,11 +343,16 @@ fn moves(text: &str) -> Result<Vec<Move>> {
                 screen: from.starts_with('@'),
             };
             let from = from.trim_start_matches('@');
+            // Il cielo si tiene con la mano, il resto è della telecamera.
+            let clicks = match kind {
+                's' => vec![[PRESS, PRESS + steer.seconds]],
+                _ => Vec::new(),
+            };
             return Ok(Move {
                 from: point(from)?,
                 to: point(from)?,
                 steer: Some(steer),
-                clicks: Vec::new(),
+                clicks,
                 ..plain
             });
         }
@@ -544,7 +550,7 @@ fn rehearse(
                 }
                 let part = DT / g.seconds;
                 match g.kind {
-                    'p' => {
+                    'p' | 's' => {
                         // Mezzo schermo è alto 360 punti.
                         let k = t / g.seconds;
                         let x = start[0] + g.by[0] * k / 360.0 / ASPECT;
@@ -571,7 +577,7 @@ fn rehearse(
         let bounds = |m: &str| stage.renderer.bounds(m);
         let world = Some(show.world());
         hand.advance(DT, ray, &land, &mut frame.1.figures, world, &bounds);
-        for m in moves.iter().filter(|m| m.steer.is_none()) {
+        for m in moves {
             let passes = |t: f32| now < m.at + t && now + DT >= m.at + t;
             if m.clicks.iter().any(|c| passes(c[0])) {
                 let held = hand.grab(&frame.1.figures, Some(show.world()), &bounds);
@@ -581,7 +587,7 @@ fn rehearse(
                 );
             } else if m.clicks.iter().any(|c| passes(c[1])) {
                 hand.release(&land);
-                let still = m.from == m.to && m.pet.is_none_or(|v| v == 0.0);
+                let still = m.from == m.to && m.steer.is_none() && m.pet.is_none_or(|v| v == 0.0);
                 if let Some(at) = show.world().let_go(still).filter(|_| steers) {
                     steer.approach(at.into());
                 }

@@ -37,6 +37,9 @@ const TRUNK: f32 = 5.0;
 const COUPLE: f32 = 3.5;
 /// Secondi fra una nascita e l'altra di chi procrea.
 const COURTSHIP: f32 = 20.0;
+/// Secondi dalla nascita all'età adulta. Secondo `GameBalanceVillager.txt` si nasce a 1 anno e si è
+/// adulti a 18; quanto dura un anno non si sa: 10 secondi sono scelti a occhio.
+const CHILDHOOD: f32 = 170.0;
 
 /// A che punto è un Discepolo.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -212,9 +215,21 @@ impl World {
             .map_or(21, |t| t.sub_kind / 7 * 7);
         let sub = tribe + if self.random(0.0, 1.0) < 1.0 { 0 } else { 3 };
         let mut child = Thing::new(thing::CHILD, sub, [at[0] + 1.0, at[1], at[2] + 1.0]);
-        child.town = town;
+        (child.town, child.born) = (town, Some(self.clock));
         let id = self.new_id().bits;
         self.things.insert(id, child);
+    }
+
+    /// Chi è nato in una città diventa adulto. Gli altri bambini li ha messi uno script, che
+    /// potrebbe contare sulla loro età.
+    fn grow_up(&mut self) {
+        let now = self.clock;
+        for t in self.things.values_mut() {
+            let ripe = t.born.is_some_and(|b| now - b >= CHILDHOOD);
+            if ripe && !(t.carried || t.scripted || t.is_dead()) {
+                (t.kind, t.born) = (thing::VILLAGER, None);
+            }
+        }
     }
 
     /// Vero fra le spighe di un campo.
@@ -363,6 +378,7 @@ impl World {
 
     /// I Discepoli che nessuno script comanda vanno al lavoro e portano ciò che raccolgono.
     pub(crate) fn toil(&mut self) {
+        self.grow_up();
         let idle = |t: &Thing| {
             t.trade.is_some() && !t.scripted && !t.carried && !t.is_dead() && t.walk.is_none()
         };

@@ -348,10 +348,19 @@ impl Hand {
         self.velocity = Vec3::ZERO;
     }
 
+    /// Ciò che la mano indicava può essere sparito, o aver cambiato posto nell'elenco.
+    fn lose_sight(&mut self) {
+        if matches!(self.over, Some(Target::Stock(..))) {
+            self.over = None;
+        }
+    }
+
     /// Stacca un oggetto dell'isola: da ora si muove da solo.
     fn uproot(&mut self, s: usize, i: usize) -> usize {
         let stock = &mut self.stock[s];
         let instance = stock.placed.swap_remove(i);
+        self.lose_sight();
+        let stock = &self.stock[s];
         let (position, rotation, half) = Self::stock_place(stock, &instance);
         let kind = kind(&stock.model).unwrap_or(Kind::Rock);
         self.taken.push((stock.model.clone(), instance));
@@ -561,6 +570,7 @@ impl Hand {
         for s in self.stock.iter_mut().filter(|s| s.model == *model) {
             s.placed.retain(|p| p != instance);
         }
+        self.lose_sight();
     }
 
     /// Prende ciò che sta sotto la mano, o dà un ordine alla creatura; falso se non c'è
@@ -1023,6 +1033,11 @@ impl Hand {
                 Some(h) if h > i => Some(h - 1),
                 h => h,
             };
+            self.over = match self.over {
+                Some(Target::Loose(o)) if o == i => None,
+                Some(Target::Loose(o)) if o > i => Some(Target::Loose(o - 1)),
+                o => o,
+            };
         }
     }
 
@@ -1106,6 +1121,49 @@ mod tests {
             on_land(|l| hand.advance(1.0 / 60.0, ray(to), l, &mut figures, None, NONE));
         }
         figures
+    }
+
+    #[test]
+    fn a_tree_felled_under_the_hand_cannot_be_grabbed() {
+        let mut hand = hand("m_tree");
+        let last = Vec3::new(50.0, 3.0, 0.0);
+        step(&mut hand, last, 0.1);
+        assert!(matches!(hand.over, Some(Target::Stock(0, 1))));
+        // Lo abbatte un abitante fra lo sguardo e il clic.
+        let felled = ("m_tree".to_string(), hand.stock[0].placed[1]);
+        hand.forget(&felled);
+        assert!(!hand.grab(&[], None, NONE));
+    }
+
+    #[test]
+    fn something_gone_from_the_world_cannot_be_grabbed() {
+        let mut hand = hand("m_tree");
+        let at = Vec3::new(20.0, 1.0, 0.0);
+        let mut body = Body::new(at, Quat::IDENTITY, Vec3::ONE);
+        body.asleep = true;
+        hand.loose.push(Loose {
+            trunk: None,
+            kind: Kind::Rock,
+            thing: Some(999),
+            model: "m_rock_test".into(),
+            scale: 1.0,
+            centre: Vec3::ZERO,
+            body,
+            landing: None,
+            impact: 0.0,
+        });
+        // Senza mondo resta dov'è, e la mano lo indica.
+        step(&mut hand, at, 0.1);
+        assert!(matches!(hand.over, Some(Target::Loose(0))));
+        // Il mondo non lo conosce più: sparisce nello stesso passo in cui viene indicato.
+        let mut world = World::new([0.0; 3], [1.0; 3]);
+        let mut figures = Vec::new();
+        on_land(|l| {
+            let world = Some(&mut world);
+            hand.advance(1.0 / 60.0, ray(at), l, &mut figures, world, NONE);
+        });
+        assert!(hand.loose.is_empty());
+        assert!(!hand.grab(&[], None, NONE));
     }
 
     #[test]

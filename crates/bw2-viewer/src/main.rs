@@ -225,6 +225,8 @@ struct Move {
     seek: bool,
     /// `^`: parte dalla bandiera o pergamena più vicina.
     flag: bool,
+    /// `^#3`: parte dalla bandiera del quarto plotone di chi gioca, ovunque sia.
+    squad: Option<usize>,
     /// Lascia ciò che ha preso accanto a una persona dell'altro sesso.
     meet: bool,
     /// Lascia mentre la mano si muove ancora.
@@ -281,7 +283,8 @@ struct Gesture {
 
 /// Mosse separate da spazi: `12:968,1508` è un clic, `40:967,1521>940,1540` prende e porta,
 /// `40:~967,1521>~0,0` lascia chi è più vicino accanto a qualcuno dell'altro sesso;
-/// `40:967,1521>>940,1540` prende e lancia, `40:~967,1521>940,1540` prende chi è più vicino.
+/// `40:967,1521>>940,1540` prende e lancia, `40:~967,1521>940,1540` prende chi è più vicino,
+/// `40:^#3` prende la bandiera del quarto plotone di chi gioca.
 /// La telecamera si muove premendo su un punto e trascinando di tanti punti dello schermo:
 /// `40:p967,1521>-300,0/2` sposta il terreno per due secondi, `r` gira attorno, `z` usa la
 /// rotellina per il primo dei due numeri, `s` trascina il cielo. Con `@` il punto è sullo schermo, da -1 a 1.
@@ -302,6 +305,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             to: [0.0; 2],
             seek: false,
             flag: false,
+            squad: None,
             meet: false,
             throw: false,
             steer: None,
@@ -358,12 +362,20 @@ fn moves(text: &str) -> Result<Vec<Move>> {
         }
         let (from, to) = path.split_once('>').unwrap_or((path, path));
         let throw = to.starts_with('>');
+        let squad = from.strip_prefix("^#").map(str::parse).transpose()?;
         Ok(Move {
-            from: point(from.trim_start_matches(['~', '^']))?,
+            from: match squad {
+                Some(_) => [0.0; 2],
+                None => point(from.trim_start_matches(['~', '^']))?,
+            },
+            squad,
             seek: from.starts_with(['~', '^']),
             flag: from.starts_with('^'),
             meet: path.contains(">~"),
-            to: point(to.trim_start_matches(['>', '~', '^']))?,
+            to: match squad {
+                Some(_) if from == to => [0.0; 2],
+                _ => point(to.trim_start_matches(['>', '~', '^']))?,
+            },
             throw,
             clicks: vec![[PRESS, if throw { PRESS + FLICK } else { RELEASE }]],
             ..plain
@@ -427,7 +439,13 @@ fn rehearse(
                     true => t.is_flag() || t.is_scroll(),
                     false => t.pickable() == Some(bw2_world::Pick::Person),
                 });
-                let near = people.min_by(|a, b| far(a.position).total_cmp(&far(b.position)));
+                let near = match turn.squad {
+                    Some(i) => {
+                        let flag = show.world().banners().nth(i);
+                        flag.and_then(|id| show.world().things().get(&id))
+                    }
+                    None => people.min_by(|a, b| far(a.position).total_cmp(&far(b.position))),
+                };
                 // Stanno anche in cima alle torri, sopra i soldati o sospese in aria.
                 lift = near.filter(|_| turn.flag).map_or(0.0, |t| {
                     let [x, y, z] = t.position;

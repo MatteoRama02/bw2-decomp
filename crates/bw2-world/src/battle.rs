@@ -5,7 +5,7 @@
 
 use crate::{
     army::{rank, Order, Platoon, MARCH, PLAYER},
-    thing,
+    siege, thing,
     town::flat,
     Act, Thing, Vec3, World,
 };
@@ -174,6 +174,12 @@ impl World {
             (self.flock_side(p), p.men.len(), at, p.orders.len())
         })
         .collect()
+    }
+
+    /// Bandiere dei plotoni di chi gioca.
+    pub fn banners(&self) -> impl Iterator<Item = u32> + '_ {
+        let all = self.army.platoons.iter();
+        all.filter(|p| self.flock_side(p) == PLAYER).map(|p| p.flag)
     }
 
     /// Frecce in volo: dove sono e in che direzione vanno.
@@ -363,7 +369,7 @@ impl World {
         self.army
             .arrows
             .retain(|(a, b, t)| (now - t) * ARROW < flat(*a, *b));
-        let posts: Vec<Post> = self
+        let mut posts: Vec<Post> = self
             .army
             .platoons
             .iter()
@@ -377,6 +383,15 @@ impl World {
                 foe: p.foe,
             })
             .collect();
+        // Anche una catapulta è un nemico da affrontare, ma si difende per conto suo.
+        posts.extend(self.engine_posts().map(|(id, side)| Post {
+            id,
+            side,
+            at: self.position(id),
+            men: vec![id],
+            kind: usize::MAX,
+            foe: None,
+        }));
         let mut platoons = std::mem::take(&mut self.army.platoons);
         for p in &mut platoons {
             let Some(me) = posts.iter().find(|me| me.id == p.id) else {
@@ -555,6 +570,13 @@ impl World {
             }
             let late = self.random(0.0, 99.0) / 100.0 * 0.6;
             p.duels.insert(id, (target, self.clock + wait + late));
+            if self.is_engine(target) {
+                // Chi ci è addosso la rovina di continuo: vedi `assail`.
+                if !close {
+                    self.hurt(target, wait / siege::STURDY);
+                }
+                continue;
+            }
             let chance = me.attack / (me.attack + other.defence).max(0.01);
             let hit = self.random(0.0, 999.0) < chance * 1000.0;
             // Una freccia pesa quanto un colpo di spada, ma parte da lontano.

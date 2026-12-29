@@ -211,6 +211,8 @@ pub struct Thing {
     pub(crate) serves: Option<u32>,
     /// Lo comanda uno script: da solo non fa niente.
     pub(crate) scripted: bool,
+    /// Quando è nato, finché è un bambino.
+    pub(crate) born: Option<f32>,
 }
 
 impl Thing {
@@ -255,6 +257,7 @@ impl Thing {
             platoon: None,
             serves: None,
             scripted: false,
+            born: None,
         }
     }
 

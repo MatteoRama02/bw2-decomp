@@ -27,11 +27,13 @@ const SMASH: f32 = 8.0;
 /// Salute tolta a una persona, e colpi per abbattere un edificio.
 const WOUND: f32 = 0.8;
 const SHOTS: f32 = 6.0;
+/// Più vicino di così non sa tirare sui soldati: è il 30 della tabella, che sembra questo.
+const NEAREST: f32 = 30.0;
 /// Quanto dentro la portata si va a mettere, per non restare al limite.
 const CLOSE: f32 = 0.9;
 /// Da quanto vicino i soldati la fanno a pezzi, e secondi che ci mette uno solo.
 const REACH: f32 = 4.0;
-const STURDY: f32 = 200.0;
+pub(crate) const STURDY: f32 = 200.0;
 /// Secondi per cadere a pezzi.
 const RUIN: f32 = 3.3;
 /// Prezzo per chi gioca: legno e minerale.
@@ -166,6 +168,32 @@ impl World {
     /// Le catapulte che sono ancora intere.
     fn engines(&self) -> impl Iterator<Item = &Engine> {
         self.siege.engines.iter().filter(|e| e.ruined.is_none())
+    }
+
+    /// Le catapulte che si possono affrontare, con la loro parte.
+    pub(crate) fn engine_posts(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let all = self.engines().filter(|e| !self.away(e.id));
+        all.map(|e| (e.id, self.engine_side(e.id)))
+    }
+
+    /// Catapulta nemica più vicina a un punto.
+    pub(crate) fn hostile_engine(&self, side: u32, at: Vec3, reach: f32) -> Option<u32> {
+        self.engine_posts()
+            .filter(|&(_, theirs)| theirs != side)
+            .map(|(id, _)| (flat(self.position(id), at), id))
+            .filter(|(far, _)| *far <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    /// Plotone nemico più vicino fra due distanze.
+    fn hostile_beyond(&self, side: u32, at: Vec3, least: f32, most: f32) -> Option<u32> {
+        let all = self.army.platoons.iter();
+        all.filter(|p| self.flock_side(p) != side)
+            .map(|p| (flat(self.position(p.id), at), p.id))
+            .filter(|(far, _)| (least..=most).contains(far))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
     }
 
     fn engine(&self, id: u32) -> Option<&Engine> {
@@ -351,8 +379,8 @@ impl World {
         let side = self.engine_side(e.id);
         let Some((_, task)) = e.orders.front().cloned() else {
             // Senza ordini tira a chi le capita a tiro.
-            let foe = self.hostile_near(side, here, stats.range);
-            match foe.filter(|_| e.auto) {
+            let foe = || self.hostile_beyond(side, here, NEAREST, stats.range);
+            match e.auto.then(foe).flatten() {
                 Some(foe) => drop(self.shoot(e, self.position(foe), stats, side)),
                 None => self.wind(e),
             }

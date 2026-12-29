@@ -442,6 +442,19 @@ impl World {
         }
     }
 
+    /// Riassunto per chi prova il gioco: cibo, legno e minerale di chi gioca, e i suoi cantieri
+    /// con ciò che manca.
+    pub fn larders(&mut self) -> ([f32; 3], Vec<(u32, Vec3, f32)>) {
+        let storage = self.storage_of(self.player_town);
+        let storage = storage.and_then(|id| self.things.get(&id));
+        let stock = [0, 1, 2].map(|r| storage.map_or(0.0, |t| t.stored(r)));
+        let sites = self.things.values();
+        let sites = sites.filter(|t| t.is_site() && t.town == self.player_town);
+        let built = |t: &Thing| t.property(thing::BUILT).as_f32();
+        let sites = sites.filter_map(|t| Some((t.building?, t.position, built(t))));
+        (stock, sites.collect())
+    }
+
     /// Mette in mano la pianta di un edificio.
     pub(crate) fn draw_plan(&mut self, kind: u32) {
         let Some(model) = model(kind).filter(|_| self.hand.held.is_none()) else {

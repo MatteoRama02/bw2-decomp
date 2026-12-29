@@ -227,7 +227,9 @@ impl World {
             self.disband(id);
             return;
         }
-        let order = match (self.hostile_near(PLAYER, at, POINTED), self.town_at(at)) {
+        let foe = self.hostile_near(PLAYER, at, POINTED);
+        let foe = foe.or_else(|| self.hostile_engine(PLAYER, at, POINTED));
+        let order = match (foe, self.town_at(at)) {
             // Fra una città e chi le sta vicino vale il bersaglio più vicino al clic.
             (Some(foe), town)
                 if town.is_none_or(|(_, c)| flat(c, at) > flat(self.position(foe), at)) =>
@@ -276,12 +278,14 @@ impl World {
             _ => self.army.start,
         };
         let door = self.on_ground(door);
-        let mut men: Vec<(f32, u32)> = self
+        // I Discepoli lasciano il loro mestiere solo se non c'è nessun altro.
+        let trade = |id| matches!(self.trade_of(id), 1..);
+        let mut men: Vec<(bool, f32, u32)> = self
             .recruits(town)
             .into_iter()
-            .map(|id| (flat(self.position(id), here), id))
+            .map(|id| (trade(id), flat(self.position(id), here), id))
             .collect();
-        men.sort_by(|a, b| a.0.total_cmp(&b.0));
+        men.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let storage = self.storage_of(Some(town));
         let ore = storage
             .and_then(|s| self.things.get(&s))
@@ -294,7 +298,7 @@ impl World {
         if let Some(s) = storage.and_then(|s| self.things.get_mut(&s)) {
             s.store(ORE, -(count as f32 * ORE_EACH));
         }
-        let men: Vec<u32> = men.into_iter().take(count).map(|(_, id)| id).collect();
+        let men: Vec<u32> = men.into_iter().take(count).map(|(.., id)| id).collect();
         let id = self.new_id().bits;
         let mut platoon = Thing::new(thing::PLATOON, 0, here);
         platoon.town = Some(town);
@@ -474,14 +478,21 @@ impl World {
 
     /// Esegue il primo ordine; se sta conquistando una città dice quale e con quanti uomini.
     fn obey(&mut self, p: &mut Platoon, dt: f32) -> Option<(u32, usize)> {
-        // Chi insegue corregge la strada, e smette quando il nemico non c'è più.
+        // Chi insegue corregge la strada, e si ferma quando il nemico non c'è più.
+        let ours = self.flock_side(p) == PLAYER;
         if let Some(Order::Fight(foe, at)) = p.orders.front_mut() {
             match self.things.get(foe).map(|t| t.position) {
                 Some(now) if flat(now, *at) > 8.0 => *at = now,
                 Some(_) => {}
                 None => {
+                    let at = *at;
                     p.orders.pop_front();
                     p.marching = None;
+                    // Se è caduto per mano di altri, i nostri arrivano comunque fin lì. Gli script
+                    // invece contano gli ordini rimasti e ne danno di nuovi.
+                    if ours && flat(self.position(p.id), at) > 8.0 {
+                        p.orders.push_front(Order::Go(at));
+                    }
                 }
             }
         }
@@ -697,7 +708,7 @@ impl World {
         Some(match t.town {
             Some(town) if action == TAKE => Order::Take(town, t.position, Some(target)),
             _ if ATTACK.contains(&action) => {
-                let platoon = if t.kind == thing::PLATOON {
+                let platoon = if matches!(t.kind, thing::PLATOON | thing::ENGINE) {
                     Some(target)
                 } else {
                     t.platoon

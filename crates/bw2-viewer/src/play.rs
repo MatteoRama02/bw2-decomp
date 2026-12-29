@@ -506,9 +506,14 @@ impl Show {
     }
 
     /// Elenca le funzioni del gioco che la scena ha chiesto e che non esistono ancora.
-    pub fn report(&self) {
+    pub fn report(&mut self) {
         for (side, men, [x, _, z], orders) in self.game.world.roll_call() {
             println!("plotone del giocatore {side}: {men} uomini a {x:.0},{z:.0}, {orders} ordini");
+        }
+        let ([food, wood, ore], sites) = self.game.world.larders();
+        println!("scorte: {food:.0} cibo, {wood:.0} legno, {ore:.0} minerale");
+        for (kind, [x, _, z], built) in sites {
+            println!("cantiere {kind} a {x:.0},{z:.0}: {:.0}%", built * 100.0);
         }
         for (side, [x, _, z], orders) in self.game.world.batteries() {
             println!("catapulta del giocatore {side} a {x:.0},{z:.0}, {orders} ordini");

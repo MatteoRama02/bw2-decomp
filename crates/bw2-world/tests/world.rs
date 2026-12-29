@@ -1600,8 +1600,12 @@ fn a_couple_has_children() {
     seconds(&mut w, 60.0);
     assert!(size(&mut w) > 2.0);
     // Senza case il posto finisce.
+    let adults = |w: &World| w.things().values().filter(|t| t.kind == 4).count();
+    seconds(&mut w, 60.0);
+    assert_eq!(adults(&w), 2, "i figli sono ancora bambini");
     seconds(&mut w, 3000.0);
     assert_eq!(size(&mut w), 40.0);
+    assert_eq!(adults(&w), 40, "i figli sono cresciuti");
 }
 
 /// La città di `capital` con il Tempio in vendita e i suoi costi.
@@ -2437,7 +2441,8 @@ fn soldiers_and_catapults_can_destroy_each_other() {
     named(&mut w, "ENABLE_DISABLE_SIEGE_WEAPON_AUTO_ATTACK", &quiet);
     let more = troop(&mut w, 60, 5.0, 40.0);
     named(&mut w, "FLOCK_ATTACH", &[more, mine, Value::int(0)]);
-    march(&mut w, more, [0.0, 260.0]);
+    // Basta fermarsi a un passo: chi la vede la attacca.
+    march(&mut w, more, [0.0, 245.0]);
     seconds(&mut w, 120.0);
     assert!(!is(&mut w, "THING_VALID", &[engine]));
 }
@@ -2484,4 +2489,50 @@ fn a_workshop_builds_a_catapult_for_the_player() {
     seconds(&mut w, 60.0);
     let at = w.things()[&engine.bits].position;
     assert!((at[0] - 60.0).hypot(at[2] - 30.0) < 3.0, "{at:?}");
+}
+
+#[test]
+fn soldiers_are_recruited_among_the_idle_first() {
+    let (mut w, town, pit) = capital(0.0);
+    let armoury = integers(&mut w, CREATE, &[2, 15], &[40.0, 0.0, 0.0]).pop();
+    w.found(armoury.bits, 15, 3);
+    let ore = [Value::int(2), Value::float(600.0), pit];
+    named(&mut w, "ADD_RESOURCE", &ore);
+    // Chi coltiva è vicino all'Armeria, gli altri lontani.
+    let farmer = villager(&mut w, 20.0);
+    named(&mut w, "FLOCK_ATTACH", &[farmer, town, Value::int(0)]);
+    drop_at(&mut w, farmer, 20.0);
+    assert_eq!(farmers(&mut w, town), 1.0);
+    for i in 0..20 {
+        w.settle(22 + i % 2, false, [i as f32, 90.0], Some(3));
+    }
+    seconds(&mut w, 0.2);
+    let roof = banner_near(&mut w, 40.0, 0.0);
+    click(&mut w, Some(roof.bits), 40.0, 0.0);
+    click(&mut w, None, 60.0, 20.0);
+    let ask = [Value::int(0), town, Value::int(0)];
+    let men = named(&mut w, "GET_PLATOON_OF_TYPE_IN_TOWN", &ask).pop();
+    assert_eq!(size(&mut w, men), 20.0);
+    assert_eq!(farmers(&mut w, town), 1.0);
+}
+
+#[test]
+fn a_platoon_reaches_its_target_even_if_others_destroy_it() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    let engine = catapult(&mut w, other, 0.0, 330.0);
+    let quiet = [Value::int(0), engine];
+    named(&mut w, "ENABLE_DISABLE_SIEGE_WEAPON_AUTO_ATTACK", &quiet);
+    let ours = troop(&mut w, 60, 0.0, 20.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    let flag = banner_near(&mut w, 0.0, 200.0);
+    click(&mut w, Some(flag.bits), 0.0, 200.0);
+    click(&mut w, None, 0.0, 330.0);
+    seconds(&mut w, 1.0);
+    assert!(is(&mut w, "OBJECT_IS_MOVING", &[ours]));
+    named(&mut w, "OBJECT_DELETE", &[engine, Value::ZERO, Value::ZERO]);
+    assert!(!is(&mut w, "THING_VALID", &[engine]));
+    seconds(&mut w, 120.0);
+    let [x, _, z] = w.things()[&ours.bits].position;
+    assert!(x.hypot(z - 330.0) < 5.0, "{x} {z}");
 }

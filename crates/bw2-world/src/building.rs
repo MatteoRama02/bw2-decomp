@@ -69,7 +69,14 @@ pub(crate) struct Shake {
 }
 
 impl Shake {
-    fn follow(&mut self, to: Vec3, now: f32) -> bool {
+    pub(crate) fn from(at: Vec3) -> Self {
+        Self {
+            at,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn follow(&mut self, to: Vec3, now: f32) -> bool {
         let step = [to[0] - self.at[0], to[2] - self.at[2]];
         self.at = to;
         let length = step[0].hypot(step[1]);
@@ -154,15 +161,17 @@ impl World {
 
     /// Influenza di chi gioca in un punto: 1 dentro il cerchio della sua città, 0 fuori.
     pub(crate) fn influence(&self, at: Vec3) -> f32 {
-        let Some((number, centre)) = self.capital() else {
-            return 0.0;
-        };
         let near = |town: Option<u32>, built: f32, p: Vec3| {
-            town == Some(number) && built >= 1.0 && flat(p, at) < INFLUENCE.1
+            built >= 1.0 && flat(p, at) < INFLUENCE.1 && self.ours(town)
         };
         let mut known = self.things.values().filter(|t| t.kind == thing::ABODE);
         let mut wild = self.fixtures.iter().filter(|f| f.kind == thing::ABODE);
-        let inside = flat(centre, at) < INFLUENCE.0
+        let centre =
+            |kind, town, p| kind == thing::TOWN && flat(p, at) < INFLUENCE.0 && self.ours(town);
+        let mut towns = self.things.values();
+        let mut wild_towns = self.fixtures.iter();
+        let inside = towns.any(|t| centre(t.kind, t.town, t.position))
+            || wild_towns.any(|f| centre(f.kind, f.town, f.position))
             || known.any(|t| near(t.town, t.property(thing::BUILT).as_f32(), t.position))
             || wild.any(|f| near(f.town, f.built, f.position));
         f32::from(u8::from(inside))
@@ -424,6 +433,14 @@ impl World {
         CAMP + homes.map(|k| BEDS[k as usize]).sum::<usize>()
     }
 
+    /// Un oggetto degli script diventa un edificio finito di una città.
+    pub fn found(&mut self, id: u32, kind: u32, town: u32) {
+        if let Some(t) = self.things.get_mut(&id) {
+            (t.building, t.town) = (Some(kind), Some(town));
+            t.set_property(thing::BUILT, Value::float(1.0), None);
+        }
+    }
+
     /// Mette in mano la pianta di un edificio.
     pub(crate) fn draw_plan(&mut self, kind: u32) {
         let Some(model) = model(kind).filter(|_| self.hand.held.is_none()) else {
@@ -601,7 +618,8 @@ impl World {
         let Some(number) = self.things.get(&town).and_then(|t| t.town) else {
             return 0;
         };
-        let any = sub == crate::fixture::ANY;
+        // Degli abitanti lo zero li vuole tutti: chi nasce così non ha un sottotipo a parte.
+        let any = sub == crate::fixture::ANY || (kind == thing::VILLAGER && sub == 0);
         let known = self.things.values().filter(|t| {
             t.kind == kind
                 && t.town == Some(number)

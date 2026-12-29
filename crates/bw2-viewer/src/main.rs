@@ -222,7 +222,7 @@ struct Move {
     to: [f32; 2],
     /// Cerca la persona più vicina al punto di partenza.
     seek: bool,
-    /// `^`: parte dalla bandiera di emigranti più vicina.
+    /// `^`: parte dalla bandiera più vicina, di emigranti o soldati.
     flag: bool,
     /// Lascia ciò che ha preso accanto a una persona dell'altro sesso.
     meet: bool,
@@ -357,7 +357,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             seek: from.starts_with(['~', '^']),
             flag: from.starts_with('^'),
             meet: path.contains(">~"),
-            to: point(to.trim_start_matches(['>', '~']))?,
+            to: point(to.trim_start_matches(['>', '~', '^']))?,
             throw,
             clicks: vec![[PRESS, if throw { PRESS + FLICK } else { RELEASE }]],
             ..plain
@@ -404,6 +404,7 @@ fn rehearse(
     let mut frame = (free, Extras::default());
     let (mut said, mut listed) = (None, None);
     let mut found = [0.0; 2];
+    let mut lift = 0.0;
     let mut partner = None;
     let mut start = [0.0; 2];
     for i in (time.start / DT) as u32..(time.end / DT) as u32 {
@@ -420,7 +421,15 @@ fn rehearse(
                     false => t.pickable() == Some(bw2_world::Pick::Person),
                 });
                 let near = people.min_by(|a, b| far(a.position).total_cmp(&far(b.position)));
+                // Le bandiere stanno anche in cima alle torri o sopra i soldati.
+                lift = near.filter(|_| turn.flag).map_or(0.0, |t| {
+                    let [x, y, z] = t.position;
+                    y + 1.0 - ground.elevation_at(x, z)
+                });
                 found = near.map_or(turn.from, |t| [t.position[0], t.position[2]]);
+            }
+            if turn.to == turn.from {
+                turn.to = found;
             }
             turn.from = found;
         }
@@ -487,6 +496,9 @@ fn rehearse(
         }
         let t = ((now - turn.at - PRESS) / if turn.throw { FLICK } else { CARRY }).clamp(0.0, 1.0);
         let mut aim = spot(turn.from).lerp(spot(turn.to), t);
+        if turn.flag {
+            aim.y += lift * (1.0 - t);
+        }
         if let (Some(speed), Some(_)) = (turn.pet, pet) {
             // A metà del corpo, avanti e indietro per lo schermo.
             const WIDE: f32 = 0.03;

@@ -1,0 +1,526 @@
+//! I plotoni: si reclutano con le bandiere dell'Armeria e si comandano con la propria.
+//!
+//! Grandezza, costo e tempo di conquista sono scelti a occhio: le tabelle non hanno intestazioni.
+
+use crate::{building::Shake, thing, town::flat, town::ORE, Act, Thing, Vec3, World};
+use bw2_script::vm::Value;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Uomini di un plotone normale, e quanti ne bastano per formarne uno.
+pub(crate) const MEN: usize = 20;
+const FEWEST: usize = 5;
+/// Minerale per armare un uomo.
+pub(crate) const ORE_EACH: f32 = 25.0;
+/// Tipo dell'Armeria fra gli edifici.
+const ARMOURY: u32 = 15;
+/// Dove sta la bandiera nel modello dell'Armeria: in cima alla torre.
+const ROOF: Vec3 = [-3.6, 8.0, -0.2];
+const DOOR: Vec3 = [2.5, 0.0, 8.5];
+/// Quanto è alta la bandiera sopra il plotone.
+const ALOFT: f32 = 2.5;
+const BANNER: &str = "m_bannergreekmelee";
+const WARRIOR: &str = "s_greekwarriord";
+const SWORD: &str = "m_greekswordb";
+/// Passo di marcia, in unità al turno.
+const MARCH: f32 = 0.2;
+/// Distanza fra un uomo e l'altro, e uomini per fila.
+const GAP: f32 = 1.5;
+const FILE: usize = 5;
+/// Quanto vicino a un Centro città lo si sta indicando, e da quanto vicino lo si conquista.
+const POINTED: f32 = 14.0;
+const SIEGE: f32 = 25.0;
+/// Quanto davanti al Centro città si schierano.
+const BEFORE: f32 = 16.0;
+/// Secondi che un plotone intero impiega a conquistare una città.
+const TAKING: f32 = 30.0;
+/// Giocatori: chi gioca, il nemico e nessuno.
+pub(crate) const PLAYER: u32 = 0;
+const NEUTRAL: u32 = 7;
+/// Azioni dei plotoni per gli script: andare in un posto e conquistare una città.
+const TAKE: u32 = 21;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Order {
+    Go(Vec3),
+    /// Una città: il suo numero, il posto e l'oggetto indicato dagli script.
+    Take(u32, Vec3, Option<u32>),
+}
+
+impl Order {
+    fn place(&self) -> Vec3 {
+        match self {
+            Order::Go(at) | Order::Take(_, at, _) => *at,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Platoon {
+    id: u32,
+    flag: u32,
+    town: u32,
+    men: Vec<u32>,
+    /// Chi deve ancora passare dall'Armeria a prendere le armi, e dov'è la porta.
+    unarmed: HashSet<u32>,
+    door: Vec3,
+    orders: VecDeque<Order>,
+    /// Direzione in cui sono schierati.
+    ahead: [f32; 2],
+    /// Ultimo ordine per cui si è già in marcia.
+    marching: Option<Order>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Army {
+    platoons: Vec<Platoon>,
+    /// Bandiera di ogni Armeria.
+    roofs: HashMap<u32, u32>,
+    /// Bandiera in mano a chi gioca.
+    pub banner: Option<u32>,
+    /// Bandiere posate finora.
+    pub dropped: u32,
+    /// Quanto è avanti la conquista di ogni città, da 0 a 1.
+    taking: HashMap<u32, f32>,
+    /// Città che gli script non lasciano conquistare con la forza.
+    pub shielded: HashSet<u32>,
+}
+
+/// Posto di un uomo nella formazione, che guarda nella direzione data.
+fn rank(at: Vec3, [fx, fz]: [f32; 2], i: usize, men: usize) -> Vec3 {
+    let side = (i % FILE) as f32 - (FILE - 1) as f32 / 2.0;
+    let back = (i / FILE) as f32 - (men.div_ceil(FILE) - 1) as f32 / 2.0;
+    let (side, back) = (side * GAP, back * GAP);
+    [
+        at[0] - fz * side - fx * back,
+        at[1],
+        at[2] + fx * side - fz * back,
+    ]
+}
+
+impl World {
+    /// Vero per la città di chi gioca e per quelle che ha conquistato.
+    pub(crate) fn ours(&self, town: Option<u32>) -> bool {
+        town.is_some_and(|n| self.player_town == Some(n) || self.owners.get(&n) == Some(&PLAYER))
+    }
+
+    /// Di chi è una cosa, per gli script: 0 chi gioca, 1 il nemico.
+    pub(crate) fn owner(&self, id: u32) -> Option<f32> {
+        let t = self.things.get(&id)?;
+        let town = self.migrating_to(id).or(t.town)?;
+        if self.ours(Some(town)) {
+            return Some(PLAYER as f32);
+        }
+        Some(self.owners.get(&town).copied().unwrap_or(NEUTRAL) as f32)
+    }
+
+    fn platoon(&self, id: u32) -> Option<&Platoon> {
+        self.army.platoons.iter().find(|p| p.id == id)
+    }
+
+    /// Bandiera in mano: il modello e dove disegnarla.
+    pub fn banner(&self) -> Option<(String, Vec3)> {
+        self.army.banner?;
+        let [x, y, z] = self.hand.position;
+        Some((BANNER.to_owned(), [x, y + 0.5, z]))
+    }
+
+    /// Chi gioca ha premuto: vero se il gesto riguarda una bandiera dell'esercito.
+    pub(crate) fn press_banner(&mut self, over: Option<u32>) -> bool {
+        if self.army.banner.is_some() {
+            self.command();
+            return true;
+        }
+        let kind = over.and_then(|id| self.things.get(&id)).map(|t| t.kind);
+        if kind == Some(thing::BANNER) {
+            self.army.banner = over;
+            self.hand.shake = Shake::from(self.hand.position);
+        }
+        kind == Some(thing::BANNER)
+    }
+
+    /// Posa la bandiera in mano: chi la segue obbedisce.
+    pub(crate) fn command(&mut self) {
+        let Some(flag) = self.army.banner.take() else {
+            return;
+        };
+        let at = self.hand.position;
+        self.army.dropped += 1;
+        if let Some(armoury) = self.armoury_of(flag) {
+            self.recruit(armoury, at);
+            return;
+        }
+        let Some(p) = self.army.platoons.iter().find(|p| p.flag == flag) else {
+            return;
+        };
+        let id = p.id;
+        let over_armoury = self.army.roofs.keys().any(|a| {
+            let near = |t: &Thing| flat(t.position, at) < 10.0;
+            self.things.get(a).is_some_and(near)
+        });
+        if over_armoury {
+            self.disband(id);
+            return;
+        }
+        let order = self.town_at(at).map_or(Order::Go(at), |(number, place)| {
+            Order::Take(number, place, None)
+        });
+        if let Some(p) = self.army.platoons.iter_mut().find(|p| p.id == id) {
+            p.orders = VecDeque::from([order]);
+        }
+    }
+
+    fn armoury_of(&self, flag: u32) -> Option<u32> {
+        let mut roofs = self.army.roofs.iter();
+        roofs.find(|(_, &f)| f == flag).map(|(&a, _)| a)
+    }
+
+    /// Una città di altri il cui centro è in quel punto.
+    fn town_at(&self, at: Vec3) -> Option<(u32, Vec3)> {
+        let known = self.things.values().filter(|t| t.kind == thing::TOWN);
+        let known = known.filter_map(|t| Some((t.town?, t.position)));
+        let wild = self.fixtures.iter().filter(|f| f.kind == thing::TOWN);
+        known
+            .chain(wild.filter_map(|f| Some((f.town?, f.position))))
+            .filter(|(n, p)| !self.ours(Some(*n)) && flat(*p, at) < POINTED)
+            .min_by(|a, b| flat(a.1, at).total_cmp(&flat(b.1, at)))
+    }
+
+    /// Forma un plotone con gli adulti più vicini all'Armeria, se c'è minerale per armarli.
+    fn recruit(&mut self, armoury: u32, at: Vec3) {
+        let Some(a) = self.things.get(&armoury) else {
+            return;
+        };
+        let (Some(town), here, door) = (a.town, a.position, a.place(DOOR)) else {
+            return;
+        };
+        let door = self.on_ground(door);
+        let mut men: Vec<(f32, u32)> = self
+            .things
+            .iter()
+            .filter(|(_, t)| {
+                t.kind == thing::VILLAGER
+                    && t.town == Some(town)
+                    && t.sub_kind < 35
+                    && t.platoon.is_none()
+                    && !(t.scripted || t.carried || t.limbo || t.is_dead())
+            })
+            .map(|(&id, t)| (flat(t.position, here), id))
+            .collect();
+        men.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let storage = self.storage_of(Some(town));
+        let ore = storage
+            .and_then(|s| self.things.get(&s))
+            .map_or(0.0, |s| s.stored(ORE));
+        let armed = (ore / ORE_EACH) as usize;
+        let count = men.len().min(MEN).min(armed);
+        if count < FEWEST {
+            return;
+        }
+        if let Some(s) = storage.and_then(|s| self.things.get_mut(&s)) {
+            s.store(ORE, -(count as f32 * ORE_EACH));
+        }
+        let men: Vec<u32> = men.into_iter().take(count).map(|(_, id)| id).collect();
+        let id = self.new_id().bits;
+        let mut platoon = Thing::new(thing::PLATOON, 0, here);
+        platoon.town = Some(town);
+        self.things.insert(id, platoon);
+        let flag = self.raise_flag(here, town);
+        for (i, &m) in men.iter().enumerate() {
+            if let Some(t) = self.things.get_mut(&m) {
+                (t.trade, t.tool, t.platoon) = (None, None, Some(id));
+            }
+            let to = rank(door, [1.0, 0.0], i, 1);
+            self.send(m, self.on_ground([to[0], to[1], door[2]]));
+        }
+        self.army.platoons.push(Platoon {
+            id,
+            flag,
+            town,
+            unarmed: men.iter().copied().collect(),
+            men,
+            door,
+            orders: VecDeque::from([Order::Go(at)]),
+            ahead: [0.0, 1.0],
+            marching: None,
+        });
+    }
+
+    fn raise_flag(&mut self, at: Vec3, town: u32) -> u32 {
+        let mut flag = Thing::new(thing::BANNER, 0, at);
+        flag.mesh = Some(BANNER.into());
+        flag.town = Some(town);
+        flag.facing = [0.0, 1.0];
+        let id = self.new_id().bits;
+        self.things.insert(id, flag);
+        id
+    }
+
+    /// I soldati tornano abitanti.
+    fn disband(&mut self, id: u32) {
+        let Some(i) = self.army.platoons.iter().position(|p| p.id == id) else {
+            return;
+        };
+        let p = self.army.platoons.remove(i);
+        for m in p.men {
+            if let Some(t) = self.things.get_mut(&m) {
+                (t.platoon, t.mesh, t.gait, t.tool) = (None, None, None, None);
+                t.properties.remove(&thing::SPEED);
+                t.walk = None;
+            }
+        }
+        if self.army.banner == Some(p.flag) {
+            self.army.banner = None;
+        }
+        self.remove(p.flag);
+        self.remove(p.id);
+    }
+
+    /// Un momento della vita dell'esercito.
+    pub(crate) fn drill(&mut self, dt: f32) {
+        self.keep_roofs();
+        if self.army.banner.is_some() && self.hand.shake.follow(self.hand.position, self.clock) {
+            self.army.banner = None;
+        }
+        let mut taken: HashMap<u32, f32> = HashMap::new();
+        let mut platoons = std::mem::take(&mut self.army.platoons);
+        let mut lost = Vec::new();
+        for p in &mut platoons {
+            let alive = |id: &u32| self.things.get(id).is_some_and(|t| !t.is_dead());
+            p.men.retain(alive);
+            if p.men.is_empty() {
+                lost.push(p.id);
+                continue;
+            }
+            self.arm(p);
+            self.gather_round(p);
+            if let Some((town, men)) = self.obey(p) {
+                *taken.entry(town).or_default() += men as f32 / MEN as f32;
+            }
+        }
+        self.army.platoons = platoons;
+        for id in lost {
+            self.disband(id);
+        }
+        // Senza più soldati attorno la città si riprende subito.
+        self.army.taking.retain(|town, _| taken.contains_key(town));
+        for (town, strength) in taken {
+            let done = self.army.taking.entry(town).or_default();
+            *done += strength * dt * self.speed / TAKING;
+            if *done >= 1.0 {
+                self.conquer(town);
+            }
+        }
+    }
+
+    /// Ogni Armeria finita di chi gioca ha la sua bandiera.
+    fn keep_roofs(&mut self) {
+        let ready = |t: &Thing| t.building == Some(ARMOURY) && !t.carried && !t.is_site();
+        let armouries = self.things.iter();
+        let armouries: Vec<(u32, u32, Vec3)> = armouries
+            .filter(|(_, t)| ready(t) && self.ours(t.town))
+            .filter_map(|(&id, t)| Some((id, t.town?, t.place(ROOF))))
+            .collect();
+        let gone: Vec<u32> = self.army.roofs.keys().copied().collect();
+        for id in gone {
+            if !armouries.iter().any(|a| a.0 == id) {
+                let flag = self.army.roofs.remove(&id);
+                flag.into_iter().for_each(|f| self.remove(f));
+            }
+        }
+        for (id, town, at) in armouries {
+            if !self.army.roofs.contains_key(&id) {
+                let flag = self.raise_flag(at, town);
+                self.army.roofs.insert(id, flag);
+            }
+        }
+    }
+
+    /// Chi è arrivato alla porta dell'Armeria ne esce soldato.
+    fn arm(&mut self, p: &mut Platoon) {
+        let (door, men) = (p.door, &p.men);
+        p.unarmed.retain(|id| {
+            if !men.contains(id) {
+                return false;
+            }
+            let Some(t) = self.things.get_mut(id) else {
+                return false;
+            };
+            if t.carried || flat(t.position, door) > 5.0 {
+                return true;
+            }
+            t.mesh = Some(WARRIOR.into());
+            t.gait = Some("a_p_meleecombat_soldier_march".into());
+            t.tool = Some(SWORD);
+            t.set_property(thing::SPEED, Value::float(MARCH), None);
+            t.walk = None;
+            false
+        });
+        let late: Vec<u32> = p.unarmed.iter().copied().collect();
+        for id in late {
+            let t = &self.things[&id];
+            if t.walk.is_none() && !t.carried {
+                self.send(id, door);
+            }
+        }
+        // I nuovi soldati si mettono in fila con gli altri.
+        if !p.unarmed.is_empty() {
+            p.marching = None;
+        }
+    }
+
+    /// Il plotone sta dove stanno i suoi uomini, con la bandiera sopra.
+    fn gather_round(&mut self, p: &Platoon) {
+        let men = p.men.iter().filter_map(|id| self.things.get(id));
+        let sum = men.fold([0.0; 3], |a: Vec3, t| {
+            std::array::from_fn(|i| a[i] + t.position[i])
+        });
+        let at: Vec3 = sum.map(|v| v / p.men.len() as f32);
+        if let Some(t) = self.things.get_mut(&p.id) {
+            t.position = at;
+        }
+        if let Some(t) = self.things.get_mut(&p.flag) {
+            t.position = [at[0], at[1] + ALOFT, at[2]];
+        }
+    }
+
+    /// Esegue il primo ordine; se sta conquistando una città dice quale e con quanti uomini.
+    fn obey(&mut self, p: &mut Platoon) -> Option<(u32, usize)> {
+        let order = p.orders.front()?.clone();
+        let goal = order.place();
+        let armed = |id: &&u32| !p.unarmed.contains(id);
+        let men: Vec<u32> = p.men.iter().filter(armed).copied().collect();
+        if p.marching.as_ref() != Some(&order) {
+            let here = self.position(p.id);
+            let far = flat(here, goal);
+            // Se è già arrivato resta voltato dalla parte di prima.
+            if far > 1.0 {
+                p.ahead = [(goal[0] - here[0]) / far, (goal[2] - here[2]) / far];
+            }
+            let ahead = p.ahead;
+            // Una città si assedia da davanti, non da dentro il suo Centro.
+            let short = match order {
+                Order::Go(_) => 0.0,
+                Order::Take(..) => BEFORE,
+            };
+            let goal = [
+                goal[0] - ahead[0] * short,
+                goal[1],
+                goal[2] - ahead[1] * short,
+            ];
+            for (i, &id) in men.iter().enumerate() {
+                let to = self.on_ground(rank(goal, ahead, i, p.men.len()));
+                // Durante il reclutamento chi è già in fila non riparte ogni volta.
+                let there = self.things.get(&id);
+                let still = there.is_some_and(|t| t.carried || t.walk.is_some());
+                if !p.unarmed.is_empty() && (still || flat(self.position(id), to) < 4.0) {
+                    continue;
+                }
+                self.send(id, to);
+            }
+            if p.unarmed.is_empty() {
+                p.marching = Some(order.clone());
+            }
+            return None;
+        }
+        let moving = men.iter().any(|id| self.things[id].walk.is_some());
+        match order {
+            Order::Go(_) if !moving => {
+                p.orders.pop_front();
+                p.marching = None;
+                None
+            }
+            Order::Go(_) => None,
+            Order::Take(town, ..) => {
+                if self.ours(Some(town)) {
+                    p.orders.pop_front();
+                    p.marching = None;
+                    for (i, id) in men.iter().enumerate() {
+                        if let Some(t) = self.things.get_mut(id) {
+                            t.act = Some(Act {
+                                clip: format!("a_p_meleecombat_celebrate0{}", i % 5 + 1),
+                                time: 0.0,
+                                loops: 1.0,
+                            });
+                        }
+                    }
+                    return None;
+                }
+                let near = |id: &&u32| flat(self.position(**id), goal) < SIEGE;
+                let near = men.iter().filter(near).count();
+                let open = !self.army.shielded.contains(&town);
+                (open && near > 0).then_some((town, near))
+            }
+        }
+    }
+
+    /// Una città passa a chi gioca, con tutti i suoi abitanti.
+    fn conquer(&mut self, town: u32) {
+        self.army.taking.remove(&town);
+        self.owners.insert(town, PLAYER);
+    }
+
+    pub(crate) fn recruiting(&self, id: u32) -> bool {
+        let town = self.number(id);
+        let mut all = self.army.platoons.iter();
+        all.any(|p| (p.id == id || Some(p.town) == town) && !p.unarmed.is_empty())
+    }
+
+    pub(crate) fn under_takeover(&self, town: u32) -> bool {
+        self.army.taking.contains_key(&town)
+    }
+
+    pub(crate) fn platoon_in(&self, town: u32) -> Option<u32> {
+        let mut all = self.army.platoons.iter();
+        all.find(|p| p.town == town).map(|p| p.id)
+    }
+
+    pub(crate) fn platoon_near(&self, at: Vec3, reach: f32) -> Option<u32> {
+        let all = self.army.platoons.iter();
+        all.map(|p| (flat(self.position(p.id), at), p.id))
+            .filter(|(d, _)| *d <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    pub(crate) fn men_of(&self, id: u32) -> &[u32] {
+        self.platoon(id).map_or(&[], |p| &p.men)
+    }
+
+    pub(crate) fn orders_of(&self, id: u32) -> usize {
+        self.platoon(id).map_or(0, |p| p.orders.len())
+    }
+
+    /// Vero se il plotone sta eseguendo quell'azione su quell'oggetto.
+    pub(crate) fn acts_on(&self, id: u32, action: u32, target: u32) -> bool {
+        let order = self.platoon(id).and_then(|p| p.orders.front());
+        let town = self.things.get(&target).and_then(|t| t.town);
+        match order {
+            Some(Order::Take(number, ..)) => action == TAKE && Some(*number) == town,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn enqueue(&mut self, id: u32, order: Option<Order>) {
+        if let Some(p) = self.army.platoons.iter_mut().find(|p| p.id == id) {
+            match order {
+                Some(order) => p.orders.push_back(order),
+                None => p.orders.clear(),
+            }
+        }
+    }
+
+    /// L'ordine di fare qualcosa con un oggetto: conquistare una città, o raggiungerlo.
+    pub(crate) fn order_for(&self, action: u32, target: u32) -> Option<Order> {
+        let t = self.things.get(&target)?;
+        Some(match t.town {
+            Some(town) if action == TAKE => Order::Take(town, t.position, Some(target)),
+            _ => Order::Go(t.position),
+        })
+    }
+
+    /// Vero se cammina, lui o qualcuno del plotone.
+    pub(crate) fn moving(&self, id: u32) -> bool {
+        let walks = |id: &u32| self.things.get(id).is_some_and(|t| t.walk.is_some());
+        walks(&id) || self.men_of(id).iter().any(walks)
+    }
+}

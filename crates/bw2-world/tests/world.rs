@@ -1705,9 +1705,8 @@ fn a_temple_needs_wood_and_ore_rocks() {
     assert!((left[0] - 200.0).abs() < 1.0 && (left[1] - 50.0).abs() < 1.0);
 }
 
-/// La città di `capital` e quella numero 7, lontana e con tre abitanti.
-fn neighbours() -> (World, Value, Value) {
-    let (mut w, mine, _) = capital(0.0);
+/// Una città lontana, la numero 7, con tre abitanti.
+fn neighbour(w: &mut World) -> Value {
     w.fixtures.push(Fixture {
         kind: 9,
         building: None,
@@ -1718,7 +1717,12 @@ fn neighbours() -> (World, Value, Value) {
     for x in [-2.0, 0.0, 2.0] {
         w.settle(29, false, [x, 300.0], Some(7));
     }
-    let other = named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(7.0)]).pop();
+    named(w, "GET_TOWN_WITH_ID", &[Value::float(7.0)]).pop()
+}
+
+fn neighbours() -> (World, Value, Value) {
+    let (mut w, mine, _) = capital(0.0);
+    let other = neighbour(&mut w);
     (w, mine, other)
 }
 
@@ -1727,8 +1731,7 @@ fn status(w: &mut World, town: Value) -> u32 {
 }
 
 fn citizens(w: &mut World, town: Value) -> f32 {
-    let ask = [Value::int(22), town];
-    named(w, "GET_PROPERTY", &ask).pop().as_f32()
+    named(w, "ID_SIZE", &[town]).pop().as_f32()
 }
 
 #[test]
@@ -1758,6 +1761,8 @@ fn migrants_wait_at_the_border_until_their_flag_is_brought_in() {
     assert_eq!(citizens(&mut w, mine), before);
     drop(&mut w, 5.0);
     assert_eq!(status(&mut w, other), 3);
+    seconds(&mut w, 40.0);
+    assert_eq!(status(&mut w, other), 1, "ormai trasferiti");
     assert!(!is(&mut w, "THING_VALID", &[flag]));
     assert_eq!(citizens(&mut w, other), 0.0);
     assert_eq!(citizens(&mut w, mine), before + 3.0);
@@ -1794,4 +1799,85 @@ fn a_grand_town_attracts_people_only_when_allowed() {
     assert!(is(&mut w, "THING_VALID", &[flag]));
     named(&mut w, "DECLINE_MIGRATION", &[Value::int(1), flag]);
     assert!(!is(&mut w, "THING_VALID", &[flag]));
+}
+
+fn owner(w: &mut World, thing: Value) -> f32 {
+    let ask = [Value::int(22), thing];
+    named(w, "GET_PROPERTY", &ask).pop().as_f32()
+}
+
+/// Un clic a mano ferma.
+fn click(w: &mut World, over: Option<u32>, x: f32, z: f32) {
+    point(w, x, z);
+    w.press(over);
+    w.let_go(true);
+}
+
+fn banner_near(w: &mut World, x: f32, z: f32) -> Value {
+    let mut ask = [58, 5000].map(Value::int).to_vec();
+    ask.extend([x, 0.0, z, 30.0].map(Value::float));
+    ask.extend([0, 0].map(Value::int));
+    named(w, "CALL_NEAR", &ask).pop()
+}
+
+#[test]
+fn a_platoon_is_recruited_marches_and_takes_a_town() {
+    let (mut w, mine, pit) = capital(0.0);
+    let other = neighbour(&mut w);
+    assert_eq!((owner(&mut w, mine), owner(&mut w, other)), (0.0, 7.0));
+    // Un'Armeria finita, con la sua bandiera sul tetto.
+    let armoury = integers(&mut w, CREATE, &[2, 15], &[40.0, 0.0, 0.0]).pop();
+    w.found(armoury.bits, 15, 3);
+    seconds(&mut w, 0.2);
+    let roof = banner_near(&mut w, 40.0, 0.0);
+    assert!(is(&mut w, "THING_VALID", &[roof]));
+    for i in 0..24 {
+        w.settle(22 + i % 2, false, [20.0 + i as f32, 12.0], Some(3));
+    }
+    let held = |w: &mut World| is(w, "ARMY_FLAG_HELD", &[Value::int(0)]);
+    let platoon = |w: &mut World| {
+        let ask = [Value::int(0), mine, Value::int(0)];
+        named(w, "GET_PLATOON_OF_TYPE_IN_TOWN", &ask).pop()
+    };
+    // Senza minerale non si arma nessuno.
+    click(&mut w, Some(roof.bits), 40.0, 0.0);
+    assert!(held(&mut w));
+    click(&mut w, None, 60.0, 20.0);
+    assert!(!held(&mut w) && platoon(&mut w).bits == 0);
+    let ore = [Value::int(2), Value::float(600.0), pit];
+    named(&mut w, "ADD_RESOURCE", &ore);
+    click(&mut w, Some(roof.bits), 40.0, 0.0);
+    click(&mut w, None, 60.0, 20.0);
+    let men = platoon(&mut w);
+    assert!(is(&mut w, "IS_OBJECT_RECRUITING", &[mine]));
+    assert_eq!(stored(&mut w, 2, pit), 100.0);
+    seconds(&mut w, 120.0);
+    assert!(!is(&mut w, "IS_OBJECT_RECRUITING", &[men]));
+    assert!(!is(&mut w, "OBJECT_IS_MOVING", &[men]));
+    let count = |w: &mut World, name| named(w, name, &[men]).pop().as_f32();
+    assert_eq!(count(&mut w, "GET_NUMBER_OF_VILLAGERS_IN_PLATOON"), 20.0);
+    assert_eq!(count(&mut w, "GET_SIZE_OF_PLATOON_ACTION_QUEUE"), 0.0);
+    let here = w.things()[&men.bits].position;
+    assert!((here[0] - 60.0).hypot(here[2] - 20.0) < 3.0, "{here:?}");
+    // Una città protetta dagli script non cade; tolta la protezione sì.
+    let shield = |w: &mut World, can: i32| {
+        named(w, "SET_TOWN_CAN_BE_TAKEN_FORCE", &[Value::int(can), other]);
+    };
+    shield(&mut w, 0);
+    let flag = banner_near(&mut w, here[0], here[2]);
+    click(&mut w, Some(flag.bits), here[0], here[2]);
+    click(&mut w, None, 1.0, 299.0);
+    let attack = [men, Value::int(21), other];
+    assert!(is(&mut w, "PLATOON_CURRENT_ACTION_IS_OBJECT", &attack));
+    seconds(&mut w, 250.0);
+    assert_eq!(owner(&mut w, other), 7.0);
+    shield(&mut w, 1);
+    seconds(&mut w, 5.0);
+    let siege = [other, Value::float(0.0)];
+    assert!(is(&mut w, "TOWN_IS_UNDER_TAKEOVER", &siege));
+    seconds(&mut w, 40.0);
+    assert_eq!(owner(&mut w, other), 0.0);
+    assert!(!is(&mut w, "TOWN_IS_UNDER_TAKEOVER", &siege));
+    assert_eq!(citizens(&mut w, other), 3.0);
+    assert_eq!(count(&mut w, "GET_SIZE_OF_PLATOON_ACTION_QUEUE"), 0.0);
 }

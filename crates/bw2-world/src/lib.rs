@@ -5,6 +5,7 @@
 //! [`World::missing`], così si vede sempre cosa manca.
 
 mod advisor;
+mod army;
 mod building;
 mod camera;
 mod creature;
@@ -91,6 +92,9 @@ pub struct World {
     pub costs: HashMap<u32, [f32; 3]>,
     pub toolbar: toolbar::Toolbar,
     migrations: migration::Migrations,
+    army: army::Army,
+    /// Giocatore a cui appartiene ogni città; quelle neutrali non ci sono.
+    pub owners: HashMap<u32, u32>,
     /// Unico edificio che gli script lasciano prendere dal Centro città.
     pub(crate) menu: Option<u32>,
     /// Lavori che gli script hanno vietato, per città.
@@ -163,6 +167,8 @@ impl World {
             costs: HashMap::new(),
             toolbar: Default::default(),
             migrations: Default::default(),
+            army: Default::default(),
+            owners: HashMap::new(),
             menu: None,
             jobs_off: Default::default(),
             steering: Steering::default(),
@@ -250,6 +256,7 @@ impl World {
         self.toil();
         self.construct(dt);
         self.travel(dt);
+        self.drill(dt);
         self.move_effects();
         self.detach();
         self.fade.advance(dt);
@@ -547,16 +554,17 @@ impl Host for World {
             }
             "GET_PROPERTY" => {
                 let (thing, property) = (s.pop().bits, s.pop().bits);
+                let given = |t: &Thing| t.properties.contains_key(&property);
                 let value = match self.things.get(&thing) {
                     Some(_) if property == thing::IN_HAND => {
-                        Value::bool(self.hand.held == Some(thing))
+                        Value::bool([self.hand.held, self.army.banner].contains(&Some(thing)))
                     }
                     Some(t) if property == thing::IN_WATER => {
                         let free = !t.carried && !t.limbo;
                         Value::bool(free && t.position[1] < self.water)
                     }
-                    Some(t) if property == thing::POPULATION && t.kind == thing::TOWN => {
-                        Value::float(self.population(thing).unwrap_or(0) as f32)
+                    Some(t) if property == thing::OWNER && !given(t) => {
+                        Value::float(self.owner(thing).unwrap_or(0.0))
                     }
                     Some(t) => t.property(property),
                     None => Value::ZERO,
@@ -1099,6 +1107,7 @@ impl Host for World {
             }
             "GET_TOTAL_STATISTIC" => match s.pop().bits {
                 54 => s.push(Value::float(self.hand.taps as f32)),
+                314 => s.push(Value::float(self.army.dropped as f32)),
                 number => {
                     let total = self.steering.total(number);
                     if total.is_none() {
@@ -1137,6 +1146,13 @@ impl Host for World {
                 let id = self.larder(id);
                 let thing = self.things.get(&id);
                 s.push(Value::float(thing.map_or(0.0, |t| t.stored(kind))));
+            }
+            "GET_TOTAL_RESOURCE" => {
+                // Tutto quello che la città possiede sta nel Magazzino.
+                let (kind, town) = (s.pop().bits, s.pop().bits);
+                let storage = self.larder(town);
+                let storage = self.things.get(&storage);
+                s.push(Value::float(storage.map_or(0.0, |t| t.stored(kind))));
             }
             "SET_OBJECT_CARRYING" => {
                 let tool = thing::tool(s.pop().bits);
@@ -1289,8 +1305,119 @@ impl Host for World {
                     self.turn_away(flag);
                 }
             }
+            "GET_TOWN_MIGRATING" => {
+                let town = self.number(s.pop().bits);
+                let to = town.and_then(|n| self.destination(n));
+                let to = to.and_then(|n| self.town(n));
+                s.push(Value {
+                    bits: to.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GET_DEFAULT_PLATOON_SIZE" => {
+                // Dipende dal tipo di soldato; la fanteria è l'unico che c'è.
+                *self.missing.entry(id).or_default() += 1;
+                s.pop();
+                s.push(Value::float(army::MEN as f32));
+            }
+            "GET_AMOUNT_OF_RESOURCE_FOR_PLATOON" => {
+                *self.missing.entry(id).or_default() += 1;
+                let (men, _kind, resource) = (number(s), s.pop(), s.pop().bits);
+                let each = if resource == town::ORE {
+                    army::ORE_EACH
+                } else {
+                    0.0
+                };
+                s.push(Value::float(men * each));
+            }
+            "ARMY_FLAG_HELD" => {
+                s.pop();
+                s.push(Value::bool(self.army.banner.is_some()));
+            }
+            "IS_OBJECT_RECRUITING" => {
+                let id = s.pop().bits;
+                s.push(Value::bool(self.recruiting(id)));
+            }
+            "SET_TOWN_CAN_BE_TAKEN_FORCE" => {
+                let (town, can) = (self.number(s.pop().bits), s.pop().bits != 0);
+                if let Some(town) = town {
+                    if can {
+                        self.army.shielded.remove(&town);
+                    } else {
+                        self.army.shielded.insert(town);
+                    }
+                }
+            }
+            "TOWN_IS_UNDER_TAKEOVER" => {
+                // L'ultimo valore è il giocatore che la conquista.
+                s.pop();
+                let town = self.number(s.pop().bits);
+                s.push(Value::bool(town.is_some_and(|n| self.under_takeover(n))));
+            }
+            "GET_PLATOON_OF_TYPE_IN_TOWN" => {
+                // Il tipo, prima della città, è sempre la fanteria.
+                *self.missing.entry(id).or_default() += 1;
+                s.pop();
+                let town = self.number(s.pop().bits);
+                s.pop();
+                s.push(Value {
+                    bits: town.and_then(|n| self.platoon_in(n)).unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GET_PLATOON_OF_PLAYER_NEAR_POSITION_IN_RADIUS" => {
+                s.pop();
+                let (reach, at) = (number(s), s.pop_vector());
+                // Per ora hanno plotoni solo le città di chi gioca.
+                *self.missing.entry(id).or_default() += 1;
+                let near = (number(s) == 0.0).then(|| self.platoon_near(at, reach));
+                s.push(Value {
+                    bits: near.flatten().unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GET_PLATOON_MEMBER_WITH_OFFSET" => {
+                let (i, platoon) = (number(s) as usize, s.pop().bits);
+                s.push(Value {
+                    bits: self.men_of(platoon).get(i).copied().unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GET_NUMBER_OF_VILLAGERS_IN_PLATOON" => {
+                let men = self.men_of(s.pop().bits).len();
+                s.push(Value::float(men as f32));
+            }
+            "GET_SIZE_OF_PLATOON_ACTION_QUEUE" => {
+                let orders = self.orders_of(s.pop().bits);
+                s.push(Value::float(orders as f32));
+            }
+            "CLEAR_PLATOON_ACTIONS" => {
+                let id = s.pop().bits;
+                self.enqueue(id, None);
+            }
+            "ADD_POSITION_TO_PLATOON_QUEUE" => {
+                // Il primo valore è l'azione: con una posizione è sempre andarci.
+                let (id, at) = (s.pop().bits, s.pop_vector());
+                s.pop();
+                self.enqueue(id, Some(army::Order::Go(at)));
+            }
+            "ADD_OBJECT_TO_PLATOON_QUEUE" => {
+                let (id, target, action) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                let order = self.order_for(action, target);
+                if order.is_some() {
+                    self.enqueue(id, order);
+                }
+            }
+            "PLATOON_CURRENT_ACTION_IS_OBJECT" => {
+                let (target, action, id) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                s.push(Value::bool(self.acts_on(id, action, target)));
+            }
+            "OBJECT_IS_MOVING" => {
+                let id = s.pop().bits;
+                s.push(Value::bool(self.moving(id)));
+            }
             "GET_TOWN_STATUS" => {
-                // Gli altri stati, come la conquista con le armi, non ci sono ancora.
+                // Lo stato delle città prese con le armi non è ancora chiaro.
                 *self.missing.entry(id).or_default() += 1;
                 let town = self.number(s.pop().bits);
                 let status = town.map_or(0, |n| self.town_status(n));
@@ -1560,6 +1687,7 @@ impl Host for World {
             }
             "EMPTY_PLAYER_HAND" => {
                 self.hand.emptied = true;
+                self.army.banner = None;
                 self.drop_plan();
             }
             "SET_ID_PICKUPABLE" => {

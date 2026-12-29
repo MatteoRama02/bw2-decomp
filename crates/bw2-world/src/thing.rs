@@ -18,7 +18,7 @@ pub(crate) const IN_HAND: u32 = 9;
 pub(crate) const SCALE: u32 = 8;
 /// Avanzamento della costruzione, da 0 a 1.
 pub(crate) const BUILT: u32 = 23;
-const SPEED: u32 = 12;
+pub(crate) const SPEED: u32 = 12;
 /// Altezza sul terreno.
 const ALTITUDE: u32 = 25;
 const MARKER: u32 = 1;
@@ -35,8 +35,12 @@ pub(crate) const ORE_ROCK: u32 = 34;
 pub(crate) const FIELD: u32 = 35;
 /// Bandiera di chi emigra.
 pub(crate) const FLAG: u32 = 65;
-/// Proprietà di una città: quanti abitanti ha.
-pub(crate) const POPULATION: u32 = 22;
+/// Bandiera di un plotone o di un'Armeria.
+pub(crate) const BANNER: u32 = 58;
+/// Tipo assegnato qui ai plotoni: quello del gioco non è noto.
+pub(crate) const PLATOON: u32 = u32::MAX - 2;
+/// Proprietà di quasi tutto: il giocatore a cui appartiene.
+pub(crate) const OWNER: u32 = 22;
 /// Secondi che un albero tagliato impiega a cadere.
 const FALL: f32 = 1.6;
 /// Tipo assegnato qui agli effetti: quello del gioco non è noto.
@@ -196,6 +200,8 @@ pub struct Thing {
     pub(crate) town: Option<u32>,
     pub(crate) building: Option<u32>,
     pub(crate) trade: Option<Trade>,
+    /// Plotone di cui è soldato.
+    pub(crate) platoon: Option<u32>,
     /// Cantiere di cui è la catasta.
     pub(crate) serves: Option<u32>,
     /// Lo comanda uno script: da solo non fa niente.
@@ -241,6 +247,7 @@ impl Thing {
             town: None,
             building: None,
             trade: None,
+            platoon: None,
             serves: None,
             scripted: false,
         }
@@ -283,7 +290,7 @@ impl Thing {
         match self.kind {
             VILLAGER | CHILD => Some(Pick::Person),
             ANIMAL => Some(Pick::Animal),
-            MOBILE | ROCK | ORE_ROCK | FLAG => Some(Pick::Object),
+            MOBILE | ROCK | ORE_ROCK | FLAG | BANNER => Some(Pick::Object),
             // Un albero abbattuto resta dov'è.
             TREE if self.fall.is_none() => Some(Pick::Tree),
             _ => None,
@@ -294,9 +301,9 @@ impl Thing {
         self.is_person() && self.property(HEALTH).as_f32() <= 0.0
     }
 
-    /// Vero per la bandiera di chi emigra.
+    /// Vero per le bandiere: quella di chi emigra e quelle dell'esercito.
     pub fn is_flag(&self) -> bool {
-        self.kind == FLAG
+        matches!(self.kind, FLAG | BANNER)
     }
 
     pub fn is_person(&self) -> bool {

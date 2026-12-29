@@ -101,6 +101,7 @@ impl World {
                 && !t.limbo
                 && !t.carried
                 && !t.is_dead()
+                && t.platoon.is_none()
                 && (busy == 0 || t.trade.as_ref().is_none_or(|j| j.kind != busy))
         });
         free.map(|(&id, t)| (flat(t.position, at), id))
@@ -140,6 +141,7 @@ impl World {
                 && t.kind == thing::VILLAGER
                 && t.town == Some(town)
                 && !(t.limbo || t.carried || t.is_dead())
+                && t.platoon.is_none()
                 && t.is_male() != one.is_male()
         });
         others
@@ -315,6 +317,8 @@ impl World {
                 return;
             }
             _ if t.is_grain() => (FOOD, t.stored(FOOD)),
+            // Un soldato torna da solo in fila.
+            thing::VILLAGER if t.platoon.is_some() => return,
             thing::VILLAGER if !t.is_dead() => {
                 let kind = self.trade_at(at, id);
                 let labour = None;

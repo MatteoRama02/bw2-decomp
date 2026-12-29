@@ -70,6 +70,8 @@ pub struct Map {
     pub people: Vec<Person>,
     /// Numero della città di chi gioca.
     pub player_town: Option<u32>,
+    /// Giocatore a cui appartiene ogni città, salvo quelle neutrali: 0 è chi gioca.
+    pub owners: BTreeMap<u32, u32>,
     towers: BTreeMap<u32, Tower>,
     segments: Vec<Segment>,
 }
@@ -231,6 +233,13 @@ impl Map {
     fn add_town(&mut self, args: &[String]) {
         if args.get(2).is_some_and(|owner| owner == "PLAYER_ONE") {
             self.player_town = id(args, 0);
+        }
+        const PLAYERS: [&str; 2] = ["PLAYER_ONE", "PLAYER_TWO"];
+        let owner = args
+            .get(2)
+            .and_then(|o| PLAYERS.iter().position(|p| p == o));
+        if let (Some(town), Some(owner)) = (id(args, 0), owner) {
+            self.owners.insert(town, owner as u32);
         }
         if let Some(Object { x, z, .. }) = object(args, 1, String::new(), 0.0, 1.0) {
             self.sites.push(Site {

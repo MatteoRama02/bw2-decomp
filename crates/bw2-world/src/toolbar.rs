@@ -47,7 +47,7 @@ pub enum Button {
 
 #[derive(Debug, Clone)]
 pub struct Toolbar {
-    pub(crate) present: bool,
+    pub present: bool,
     pub open: bool,
     /// Chi gioca può aprirla e chiuderla.
     pub(crate) free: bool,

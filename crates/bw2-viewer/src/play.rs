@@ -126,6 +126,7 @@ impl Show {
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
         world.player_town = scene.player_town;
+        world.owners.clone_from(&scene.owners);
         world.toolbar.artefacts.clone_from(&scene.artefacts);
         world.costs.clone_from(&scene.costs);
         world.water = scene.terrain.water;
@@ -140,6 +141,11 @@ impl Show {
         // `NOME=VALORE` prepara una variabile, per cominciare da metà partita;
         // `NOME=@SPECIE/X/Z/CRESCITA` ci mette la creatura di chi gioca.
         for name in script.split(',') {
+            // Per cominciare da metà partita: la Barra strumenti c'è già.
+            if name == "#barra" {
+                game.world.toolbar.present = true;
+                continue;
+            }
             if let Some((name, value)) = name.split_once('=') {
                 let value = match value.strip_prefix('@') {
                     Some(pet) => {
@@ -425,14 +431,13 @@ impl Show {
             .iter()
             .filter(|(_, t)| !t.limbo && !t.is_still());
         let mut all: Vec<Figure> = things.filter_map(figure).flatten().collect();
-        // La pianta che si può prendere, in miniatura sul Centro città: gira su se stessa.
-        all.extend(world.blueprint().map(|(model, position)| Figure {
+        let extra = |(model, position): (String, [f32; 3]), turn: f32, scale| Figure {
             model,
             clip: String::new(),
             time: 0.0,
             position,
-            facing: (world.motion() * 0.8).sin_cos().into(),
-            scale: 0.35,
+            facing: turn.sin_cos().into(),
+            scale,
             id: None,
             person: false,
             tilt: glam::Quat::IDENTITY,
@@ -441,7 +446,12 @@ impl Show {
             tool: None,
             holder: None,
             fading: None,
-        }));
+        };
+        // La pianta che si può prendere, in miniatura sul Centro città: gira su se stessa.
+        let turn = world.motion() * 0.8;
+        all.extend(world.blueprint().map(|plan| extra(plan, turn, 0.35)));
+        // La bandiera in mano; quella vera resta dov'è finché non la si posa.
+        all.extend(world.banner().map(|flag| extra(flag, 0.0, 1.0)));
         all
     }
 

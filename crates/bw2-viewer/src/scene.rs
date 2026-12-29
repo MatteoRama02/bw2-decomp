@@ -78,6 +78,7 @@ pub struct Scene {
     /// Edifici, alberi e campi che gli script possono cercare.
     pub fixtures: Vec<Fixture>,
     pub player_town: Option<u32>,
+    pub owners: HashMap<u32, u32>,
     pub effect_files: Option<(Archive<File>, Files)>,
     /// Disegni della Barra strumenti, per nome.
     pub interface: HashMap<String, Vec<u8>>,
@@ -179,6 +180,7 @@ impl Scene {
             effects: None,
             fixtures: Vec::new(),
             player_town: None,
+            owners: HashMap::new(),
             effect_files: None,
             interface: HashMap::new(),
             people: Vec::new(),
@@ -351,6 +353,7 @@ impl Scene {
                 .push(instance(o, terrain));
         }
         self.player_town = map.player_town;
+        self.owners = map.owners.iter().map(|(&a, &b)| (a, b)).collect();
         self.add_fixtures(map, terrain, &mut archive, index)?;
         let (mut placed, mut missing) = (0, Vec::new());
         for (name, instances) in groups {

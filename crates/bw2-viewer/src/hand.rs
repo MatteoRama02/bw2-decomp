@@ -231,6 +231,8 @@ type Place = (Vec3, Quat, Vec3);
 
 /// Le cose sottili si afferrano come se fossero grosse almeno così, in metà della misura.
 const HANDY: f32 = 0.5;
+/// Come cominciano i modelli delle bandiere, che si prendono prima di ciò che hanno sotto.
+const FLAGS: &str = "m_banner";
 
 impl Hand {
     pub fn new(batches: &[Batch]) -> Self {
@@ -828,7 +830,19 @@ impl Hand {
             .filter_map(|f| Some((f.id?, thing_place(f, f.person, bounds))))
             .collect();
         if self.held.is_none() {
-            self.over = self.find(eye, direction, reach, &things);
+            // Una bandiera in cima a un edificio sta dentro la sua scatola: viene prima lei.
+            let flags = figures.iter().filter(|f| f.model.starts_with(FLAGS));
+            let flags = flags.filter_map(|f| {
+                let (centre, rotation, half) = thing_place(f, false, bounds);
+                let half = half.max(Vec3::splat(HANDY));
+                Some((meets(eye, direction, centre, rotation, half)?, f.id?))
+            });
+            let flag = flags.min_by(|a, b| a.0.total_cmp(&b.0));
+            let flag = flag.filter(|(t, _)| *t < reach);
+            self.over = match flag {
+                Some((_, id)) => Some(Target::Thing(id)),
+                None => self.find(eye, direction, reach, &things),
+            };
         }
         // Verso il cielo la mano resta alla distanza che aveva.
         let last = self.point.distance(eye).clamp(10.0, 200.0);

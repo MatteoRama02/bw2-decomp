@@ -259,6 +259,10 @@ impl World {
         if let Some(id) = over {
             self.hand.click(id);
         }
+        if self.press_banner(over) {
+            self.hand.pressed = Some(Press::Order);
+            return true;
+        }
         let press = match (over, self.pet(), self.leash_in_hand()) {
             (Some(id), Some(pet), held) if id == pet => {
                 let take = held.is_none() && self.creature(pet).is_some_and(|c| c.leashable);
@@ -292,6 +296,10 @@ impl World {
     pub fn let_go(&mut self, still: bool) -> Option<Vec3> {
         self.stop_building();
         self.put_down();
+        // Trascinata, la bandiera si posa lasciando il tasto; altrimenti serve un altro clic.
+        if !still {
+            self.command();
+        }
         let press = self.hand.pressed.take();
         if press.is_none() || !still {
             return None;

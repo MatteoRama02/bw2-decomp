@@ -26,11 +26,13 @@ const BANNERS: [&str; 2] = [
     "m_bannergeneric+t_flag_migrate_wait",
 ];
 
-/// Stati di una città per gli script: di chi gioca, con gli abitanti in attesa al confine, con
-/// gli abitanti ormai trasferiti.
-const MINE: u32 = 1;
+/// Stati di una città per gli script: con gli abitanti in attesa al confine, appena accolti e
+/// infine trasferiti, quando la città conta come presa. Durante il viaggio non se ne conosce uno.
 const WAITING: u32 = 2;
-const MOVED: u32 = 3;
+const WELCOMED: u32 = 3;
+const MOVED: u32 = 1;
+/// Secondi in cui una città risulta appena accolta.
+const WELCOME: f32 = 30.0;
 
 #[derive(Debug, Clone)]
 struct Migration {
@@ -44,8 +46,8 @@ struct Migration {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Migrations {
     under_way: Vec<Migration>,
-    /// Città rimaste vuote perché tutti si sono trasferiti.
-    moved: HashSet<u32>,
+    /// Città rimaste vuote perché tutti si sono trasferiti, e da quando.
+    moved: HashMap<u32, f32>,
     /// Di quanto la seconda città deve essere più maestosa della prima.
     pub thresholds: HashMap<(u32, u32), f32>,
     /// Città che possono decidere da sole di partire.
@@ -91,16 +93,19 @@ impl World {
                 t.is_some_and(|t| flat(t.position, m.goal) < STRAGGLE)
             };
             let arrived = m.people.iter().filter(there).count();
-            m.from == town && arrived * 2 > m.people.len()
+            arrived * 2 > m.people.len()
         };
-        if self.player_town == Some(town) {
-            MINE
-        } else if self.migrations.moved.contains(&town) {
-            MOVED
-        } else if self.migrations.under_way.iter().any(waits) {
-            WAITING
-        } else {
-            0
+        if let Some(since) = self.migrations.moved.get(&town) {
+            return if self.clock - since < WELCOME {
+                WELCOMED
+            } else {
+                MOVED
+            };
+        }
+        let mut all = self.migrations.under_way.iter();
+        match all.find(|m| m.from == town) {
+            Some(m) if waits(m) => WAITING,
+            _ => 0,
         }
     }
 
@@ -121,19 +126,36 @@ impl World {
             .or(wild.map(|f| f.position))
     }
 
-    fn on_ground(&self, [x, y, z]: Vec3) -> Vec3 {
+    /// Città verso cui si trasferiscono gli abitanti di un'altra.
+    pub(crate) fn destination(&self, from: u32) -> Option<u32> {
+        let mut all = self.migrations.under_way.iter();
+        let there = self.migrations.moved.contains_key(&from);
+        let to = all.find(|m| m.from == from).map(|m| m.to);
+        to.or(self.player_town.filter(|_| there))
+    }
+
+    /// Città verso cui va chi segue questa bandiera.
+    pub(crate) fn migrating_to(&self, flag: u32) -> Option<u32> {
+        let mut all = self.migrations.under_way.iter();
+        all.find(|m| m.flag == flag).map(|m| m.to)
+    }
+
+    pub(crate) fn on_ground(&self, [x, y, z]: Vec3) -> Vec3 {
         [x, self.ground.as_ref().map_or(y, |g| g(x, z)), z]
     }
 
     /// Tutti gli abitanti si mettono in marcia dietro una bandiera.
     pub(crate) fn emigrate(&mut self, from: u32, to: u32) {
-        let gone = self.migrations.moved.contains(&from);
+        let gone = self.migrations.moved.contains_key(&from);
         let leaving = self.migrations.under_way.iter().any(|m| m.from == from);
         let (Some(start), Some(end)) = (self.centre_of(from), self.centre_of(to)) else {
             return;
         };
         let people = self.things.iter().filter(|(_, t)| {
-            t.is_person() && t.town == Some(from) && !(t.is_dead() || t.limbo || t.carried)
+            t.is_person()
+                && t.town == Some(from)
+                && t.platoon.is_none()
+                && !(t.is_dead() || t.limbo || t.carried)
         });
         let people: Vec<u32> = people.map(|(&id, _)| id).collect();
         if gone || leaving || people.is_empty() {
@@ -239,7 +261,7 @@ impl World {
         }
         let m = self.migrations.under_way.remove(i);
         self.remove(flag);
-        self.migrations.moved.insert(m.from);
+        self.migrations.moved.insert(m.from, self.clock);
         for (i, id) in m.people.into_iter().enumerate() {
             if let Some(t) = self.things.get_mut(&id) {
                 t.town = Some(m.to);

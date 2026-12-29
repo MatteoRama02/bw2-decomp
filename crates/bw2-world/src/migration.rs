@@ -126,6 +126,12 @@ impl World {
             .or(wild.map(|f| f.position))
     }
 
+    /// Bandiera di chi sta lasciando una città.
+    pub(crate) fn leaving(&self, from: u32) -> Option<u32> {
+        let mut all = self.migrations.under_way.iter();
+        all.find(|m| m.from == from).map(|m| m.flag)
+    }
+
     /// Città verso cui si trasferiscono gli abitanti di un'altra.
     pub(crate) fn destination(&self, from: u32) -> Option<u32> {
         let mut all = self.migrations.under_way.iter();
@@ -158,7 +164,8 @@ impl World {
                 && !(t.is_dead() || t.limbo || t.carried)
         });
         let people: Vec<u32> = people.map(|(&id, _)| id).collect();
-        if gone || leaving || people.is_empty() {
+        // Chi è già nostro non ha motivo di trasferirsi.
+        if gone || leaving || people.is_empty() || self.ours(Some(from)) {
             return;
         }
         // Si fermano prima di entrare nell'influenza di chi li deve accogliere.

@@ -250,7 +250,9 @@ Sull'isola 3 (`Land3.ter`, `Land3.chl`) si segue il tutorial della città:
 13. finito il Tempio, gli abitanti di un villaggio vicino si mettono in viaggio: quando si fermano al confine, prendi la loro bandiera e lasciala vicino al Centro città per accoglierli;
 14. clicca la nuova pergamena vicino al Centro città per il tutorial sui soldati: compra l'Armeria, posala e costruiscila come il Tempio, e porta altro minerale al Magazzino;
 15. clicca la bandiera sulla torre dell'Armeria e poi la zona evidenziata: gli abitanti vanno ad armarsi e formano un plotone;
-16. clicca la bandiera sopra il plotone e poi dove mandarlo; se è il Centro di un'altra città, i soldati la conquistano. Lasciata su un'Armeria, la bandiera congeda il plotone.
+16. clicca la bandiera sopra il plotone e poi dove mandarlo; se è il Centro di un'altra città, i soldati la conquistano. Lasciata su un'Armeria, la bandiera congeda il plotone;
+17. clicca la pergamena degli obiettivi e apri il loro menu dalla Barra strumenti;
+18. completa il tutorial sulla Creatura e conquista gli altri villaggi: compare la pergamena d'oro per partire. Cliccala due volte e comincia l'isola 4.
 
 I Discepoli lavorano da soli e portano il raccolto al Magazzino. Il costo delle case viene dalle tabelle del gioco (`Data/Balance`); le altre quantità, i tempi, le distanze e il raggio dell'influenza sono scelti a occhio. I campi e gli alberi non si esauriscono, gli abitanti non mangiano e i bambini non crescono. Un cantiere cresce dal basso invece di usare le maschere originali. Quanto è maestosa una città si calcola dai valori degli edifici nelle tabelle, ma la formula è un'ipotesi: decide quando gli altri villaggi vogliono trasferirsi da noi.
 

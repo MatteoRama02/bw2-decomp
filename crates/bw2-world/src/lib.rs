@@ -1253,6 +1253,23 @@ impl Host for World {
                 self.objectives.show(id, true);
                 s.pop();
             }
+            "SET_OBJECTIVE_STATUS" => {
+                // 2 è una sfida vinta; 1, 3 e 4 riguardano quelle fallite o rifiutate e non si
+                // sa ancora che cosa mostrino.
+                let (status, objective) = (s.pop().bits, s.pop().bits);
+                s.pop();
+                if status == 2 {
+                    self.objectives.progress(objective, 1.0);
+                } else {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+            }
+            // La schermata con i risultati dell'isola non c'è ancora: si passa subito oltre.
+            "PROCESS_LAND_END_OBJECTIVES" => *self.missing.entry(id).or_default() += 1,
+            "LAND_END_OBJECTIVES_PROCESSED" => {
+                *self.missing.entry(id).or_default() += 1;
+                s.push(Value::bool(true));
+            }
             "SET_OBJETIVE_CURRENT" => {
                 let current = number(s);
                 self.objectives.progress(s.pop().bits, current);

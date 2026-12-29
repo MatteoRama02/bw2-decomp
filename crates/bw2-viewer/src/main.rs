@@ -222,7 +222,7 @@ struct Move {
     to: [f32; 2],
     /// Cerca la persona più vicina al punto di partenza.
     seek: bool,
-    /// `^`: parte dalla bandiera più vicina, di emigranti o soldati.
+    /// `^`: parte dalla bandiera o pergamena più vicina.
     flag: bool,
     /// Lascia ciò che ha preso accanto a una persona dell'altro sesso.
     meet: bool,
@@ -417,11 +417,11 @@ fn rehearse(
                 let far = |p: [f32; 3]| (p[0] - turn.from[0]).hypot(p[2] - turn.from[1]);
                 let people = show.world().things().values();
                 let people = people.filter(|t| match turn.flag {
-                    true => t.is_flag(),
+                    true => t.is_flag() || t.is_scroll(),
                     false => t.pickable() == Some(bw2_world::Pick::Person),
                 });
                 let near = people.min_by(|a, b| far(a.position).total_cmp(&far(b.position)));
-                // Le bandiere stanno anche in cima alle torri o sopra i soldati.
+                // Stanno anche in cima alle torri, sopra i soldati o sospese in aria.
                 lift = near.filter(|_| turn.flag).map_or(0.0, |t| {
                     let [x, y, z] = t.position;
                     y + 1.0 - ground.elevation_at(x, z)

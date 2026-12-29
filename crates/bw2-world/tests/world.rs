@@ -1880,4 +1880,15 @@ fn a_platoon_is_recruited_marches_and_takes_a_town() {
     assert!(!is(&mut w, "TOWN_IS_UNDER_TAKEOVER", &siege));
     assert_eq!(citizens(&mut w, other), 3.0);
     assert_eq!(count(&mut w, "GET_SIZE_OF_PLATOON_ACTION_QUEUE"), 0.0);
+    // Chi è stato conquistato resta dov'è.
+    named(&mut w, "START_MIGRATION", &[other, mine]);
+    let leaving = named(&mut w, "MIGRATION_IN_PROGRESS", &[other, mine]).pop();
+    assert_eq!(leaving.bits, 0);
+    // Una bandiera posata su un'Armeria congeda il plotone.
+    let here = w.things()[&men.bits].position;
+    let flag = banner_near(&mut w, here[0], here[2]);
+    click(&mut w, Some(flag.bits), here[0], here[2]);
+    click(&mut w, None, 40.0, 0.0);
+    assert!(!is(&mut w, "THING_VALID", &[men]));
+    assert_eq!(platoon(&mut w).bits, 0);
 }

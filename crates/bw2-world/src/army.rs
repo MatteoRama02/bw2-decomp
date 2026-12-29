@@ -457,6 +457,9 @@ impl World {
     fn conquer(&mut self, town: u32) {
         self.army.taking.remove(&town);
         self.owners.insert(town, PLAYER);
+        if let Some(flag) = self.leaving(town) {
+            self.turn_away(flag);
+        }
     }
 
     pub(crate) fn recruiting(&self, id: u32) -> bool {

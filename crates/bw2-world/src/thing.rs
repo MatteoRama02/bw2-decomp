@@ -306,6 +306,10 @@ impl Thing {
         matches!(self.kind, FLAG | BANNER)
     }
 
+    pub fn is_scroll(&self) -> bool {
+        self.kind == SCROLL
+    }
+
     pub fn is_person(&self) -> bool {
         matches!(self.kind, VILLAGER | CHILD)
     }

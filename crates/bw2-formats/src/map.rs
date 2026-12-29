@@ -6,6 +6,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// Popoli, nell'ordine usato in tutte le tabelle del gioco.
+pub const TRIBES: [&str; 5] = ["AZTEC", "JAPANESE", "EGYPTIAN", "GREEK", "NORSE"];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Object {
     /// Nome del modello, senza estensione, in minuscolo.
@@ -72,6 +75,10 @@ pub struct Map {
     pub player_town: Option<u32>,
     /// Giocatore a cui appartiene ogni città, salvo quelle neutrali: 0 è chi gioca.
     pub owners: BTreeMap<u32, u32>,
+    /// Popolo di ogni città, nell'ordine di [`TRIBES`].
+    pub tribes: BTreeMap<u32, u32>,
+    /// Minuti del giorno e della notte.
+    pub day: Option<[f32; 2]>,
     towers: BTreeMap<u32, Tower>,
     segments: Vec<Segment>,
 }
@@ -241,6 +248,10 @@ impl Map {
         if let (Some(town), Some(owner)) = (id(args, 0), owner) {
             self.owners.insert(town, owner as u32);
         }
+        let tribe = args.get(3).and_then(|t| TRIBES.iter().position(|n| n == t));
+        if let (Some(town), Some(tribe)) = (id(args, 0), tribe) {
+            self.tribes.insert(town, tribe as u32);
+        }
         if let Some(Object { x, z, .. }) = object(args, 1, String::new(), 0.0, 1.0) {
             self.sites.push(Site {
                 kind: TOWN,
@@ -256,7 +267,6 @@ impl Map {
 
     /// Gli abitanti seguono la città a cui appartengono.
     fn add_person(&mut self, args: &[String]) {
-        const TRIBES: [&str; 5] = ["AZTEC", "JAPANESE", "EGYPTIAN", "GREEK", "NORSE"];
         // Nella tabella `VillagerAge` si diventa adulti a 18 anni.
         const ADULT: f32 = 18.0;
         let person = (|| {
@@ -313,6 +323,10 @@ impl Map {
                     }
                 }
                 "CREATE_FIELD" => map.add_field(&a),
+                "SET_DAY_LENGTH" => {
+                    let minutes = |i: usize| a.get(i)?.parse().ok().filter(|m| *m > 0.0);
+                    map.day = minutes(0).zip(minutes(1)).map(|(a, b)| [a, b]);
+                }
                 "CREATE_TOWN" => map.add_town(&a),
                 "CREATE_VILLAGER_POS" => map.add_person(&a),
                 "CREATE_MOBILE_STATIC" => map.add_named(&a, 0, 1, number(&a, 4), number(&a, 6)),

@@ -81,6 +81,9 @@ pub struct Scene {
     pub fixtures: Vec<Fixture>,
     pub player_town: Option<u32>,
     pub owners: HashMap<u32, u32>,
+    pub tribes: HashMap<u32, u32>,
+    pub day: Option<[f32; 2]>,
+    pub soldiers: Vec<bw2_world::battle::Soldier>,
     pub effect_files: Option<(Archive<File>, Files)>,
     /// Disegni della Barra strumenti, per nome.
     pub interface: HashMap<String, Vec<u8>>,
@@ -184,6 +187,9 @@ impl Scene {
             fixtures: Vec::new(),
             player_town: None,
             owners: HashMap::new(),
+            tribes: HashMap::new(),
+            day: None,
+            soldiers: Vec::new(),
             effect_files: None,
             interface: HashMap::new(),
             people: Vec::new(),
@@ -267,6 +273,17 @@ impl Scene {
             .collect();
         // Chi gioca è sempre a capo dei Greci.
         self.costs = balance::costs(&list("Balance/GameBalanceBuilding.txt"), "GREEK");
+        let soldier = |v: [f32; 7]| bw2_world::battle::Soldier {
+            attack: v[0],
+            defence: v[1],
+            health: v[2],
+            // Chi combatte in mischia ha comunque una portata, ma non la usa.
+            range: if v[6] > 0.0 { v[3] } else { 0.0 },
+            sight: v[4],
+            next: v[5],
+        };
+        let table = balance::soldiers(&list("Balance/GameBalanceArmy.txt"));
+        self.soldiers = table.into_iter().map(soldier).collect();
         self.acts = list("advspec1.txt");
         self.moves = list("ctrspec29.txt");
         // Senza dimostrazioni le lezioni si fanno lo stesso.
@@ -363,6 +380,8 @@ impl Scene {
                 .push(instance(o, terrain));
         }
         self.player_town = map.player_town;
+        self.tribes = map.tribes.iter().map(|(&a, &b)| (a, b)).collect();
+        self.day = map.day;
         self.owners = map.owners.iter().map(|(&a, &b)| (a, b)).collect();
         self.add_fixtures(map, terrain, &mut archive, index)?;
         let (mut placed, mut missing) = (0, Vec::new());

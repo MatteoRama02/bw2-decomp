@@ -6,6 +6,7 @@
 
 mod advisor;
 mod army;
+pub mod battle;
 mod building;
 mod camera;
 mod creature;
@@ -95,6 +96,10 @@ pub struct World {
     army: army::Army,
     /// Giocatore a cui appartiene ogni città; quelle neutrali non ci sono.
     pub owners: HashMap<u32, u32>,
+    /// Popolo di ogni città.
+    pub tribes: HashMap<u32, u32>,
+    /// Tipi di soldato, come li numerano gli script.
+    pub soldiers: Vec<battle::Soldier>,
     /// Unico edificio che gli script lasciano prendere dal Centro città.
     pub(crate) menu: Option<u32>,
     /// Lavori che gli script hanno vietato, per città.
@@ -169,6 +174,8 @@ impl World {
             migrations: Default::default(),
             army: Default::default(),
             owners: HashMap::new(),
+            tribes: HashMap::new(),
+            soldiers: Vec::new(),
             menu: None,
             jobs_off: Default::default(),
             steering: Steering::default(),
@@ -539,6 +546,7 @@ impl Host for World {
                 s.pop();
                 s.pop();
                 let id = s.pop().bits;
+                self.dismiss(id);
                 self.remove(id);
             }
             "GET_POSITION" => {
@@ -547,7 +555,17 @@ impl Host for World {
             }
             "SET_POSITION" => {
                 let to = s.pop_vector();
-                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                let id = s.pop().bits;
+                let from = self.position(id);
+                let shift: Vec3 = std::array::from_fn(|i| to[i] - from[i]);
+                for man in self.members(id) {
+                    let at = self.position(man);
+                    let at = self.on_ground(std::array::from_fn(|i| at[i] + shift[i]));
+                    if let Some(t) = self.things.get_mut(&man) {
+                        (t.position, t.walk) = (at, None);
+                    }
+                }
+                if let Some(t) = self.things.get_mut(&id) {
                     t.position = to;
                     t.walk = None;
                 }
@@ -577,6 +595,9 @@ impl Host for World {
                     let ground = self.ground.as_ref();
                     let ground = ground.map(|g| g(t.position[0], t.position[2]));
                     t.set_property(property, value, ground);
+                }
+                if property == thing::OWNER {
+                    self.hand_over(thing, value.as_f32() as u32);
                 }
             }
             "GET_DISTANCE" => {
@@ -717,7 +738,9 @@ impl Host for World {
                 s.pop();
                 let (flock, member) = (s.pop(), s.pop().bits);
                 // I gruppi che non sono città non esistono ancora.
-                if !self.join(member, flock.bits) {
+                let platoon = self.number(flock.bits);
+                let platoon = platoon.is_some_and(|town| self.enlist(member, town));
+                if !platoon && !self.join(member, flock.bits) {
                     *self.missing.entry(id).or_default() += 1;
                 }
                 s.push(flock);
@@ -911,13 +934,22 @@ impl Host for World {
                 s.push(Value::int(kind as i32));
             }
             "MOVE_OBJECT_TO_LIMBO" => {
-                if let Some(t) = self.things.get_mut(&s.pop().bits) {
-                    t.limbo = true;
+                let id = s.pop().bits;
+                for id in self.members(id).into_iter().chain([id]) {
+                    if let Some(t) = self.things.get_mut(&id) {
+                        t.limbo = true;
+                    }
                 }
             }
             "RELEASE_OBJECT_FROM_LIMBO" => {
                 let (moved, to) = (s.pop().bits != 0, s.pop_vector());
-                if let Some(t) = self.things.get_mut(&s.pop().bits) {
+                let id = s.pop().bits;
+                for man in self.members(id) {
+                    if let Some(t) = self.things.get_mut(&man) {
+                        t.limbo = false;
+                    }
+                }
+                if let Some(t) = self.things.get_mut(&id) {
                     t.limbo = false;
                     if moved {
                         t.position = to;
@@ -1348,6 +1380,98 @@ impl Host for World {
                 };
                 s.push(Value::float(men * each));
             }
+            "CREATE_PLATOON" => {
+                // L'ultimo valore è quasi sempre zero e non si sa che cosa sia.
+                s.pop();
+                let (size, at) = (number(s), s.pop_vector());
+                let kind = s.pop().bits as usize;
+                let platoon = self.create_platoon(kind, at, size.max(0.0) as usize);
+                s.push(platoon);
+            }
+            "TOWN_RECRUIT_PLATOON_OF_SIZE" => {
+                let (size, town, rank) = (number(s), self.number(s.pop().bits), s.pop().bits);
+                let platoon = town.and_then(|n| self.draft(n, rank, size.max(0.0) as usize));
+                s.push(platoon.unwrap_or(Value {
+                    bits: 0,
+                    kind: OBJECT,
+                }));
+            }
+            "CAN_TOWN_RECRUIT_PLATOON_OF_SIZE" => {
+                let (size, _rank) = (number(s), s.pop());
+                let town = self.number(s.pop().bits);
+                let free = town.map_or(0, |n| self.recruits(n).len());
+                s.push(Value::bool(free as f32 >= size));
+            }
+            "ID_ADULT_SIZE" => {
+                let town = self.number(s.pop().bits);
+                s.push(Value::float(town.map_or(0, |n| self.adults(n)) as f32));
+            }
+            "GET_NUM_OF_PLATOON_WARRIROS_OF_PLAYER" => {
+                let side = number(s) as u32;
+                s.push(Value::float(self.warriors(side) as f32));
+            }
+            "GET_ARMY_SIZE_IN_TOWN" => {
+                let town = self.number(s.pop().bits);
+                let all = self.army.platoons.iter();
+                let mine = all.filter(|p| town.is_some() && p.town == town);
+                let men: usize = mine.map(|p| p.men.len()).sum();
+                s.push(Value::float(men as f32));
+            }
+            "PLATOON_MELEE_FIGHTING" | "GAME_PLATOON_FIGHTING" => {
+                let id = s.pop().bits;
+                s.push(Value::bool(self.fighting(id)));
+            }
+            "IS_PLATOON_IDLE" => {
+                let id = s.pop().bits;
+                let idle = self.orders_of(id) == 0 && !self.fighting(id);
+                s.push(Value::bool(idle));
+            }
+            "GET_PLATOON_EXPERIENCE" => {
+                // Si conta il livello, da 0 a 9.
+                *self.missing.entry(id).or_default() += 1;
+                let level = self.level(s.pop().bits);
+                s.push(Value::float(level as f32));
+            }
+            "DISBAND_PLATOON" => {
+                let id = s.pop().bits;
+                self.disband(id);
+            }
+            "SET_MELEE_PLATOON_START_LEVEL" => self.army.start = s.pop().bits,
+            "SET_PLATOON_RESPONSE_TO_LOCAL_PLATOON_ATTACK" => {
+                let (id, on) = (s.pop().bits, s.pop().bits != 0);
+                let mut all = self.army.platoons.iter_mut();
+                if let Some(p) = all.find(|p| p.id == id) {
+                    p.wary = on;
+                }
+            }
+            "SET_PLATOON_RESPONSE_TO_TOWN_ATTACK" => {
+                let town = self.number(s.pop().bits);
+                let (id, on) = (s.pop().bits, s.pop().bits != 0);
+                let mut all = self.army.platoons.iter_mut();
+                if let Some(p) = all.find(|p| p.id == id) {
+                    p.guards = town.filter(|_| on);
+                }
+            }
+            "ADD_POSITION_TO_FRONT_OF_PLATOON_QUEUE" => {
+                let (id, at) = (s.pop().bits, s.pop_vector());
+                s.pop();
+                let mut all = self.army.platoons.iter_mut();
+                if let Some(p) = all.find(|p| p.id == id) {
+                    p.orders.push_front(army::Order::Go(at));
+                    p.marching = None;
+                }
+            }
+            "ADD_WAYPOINT" => {
+                let (route, at) = (s.pop().bits, s.pop_vector());
+                self.army.routes.entry(route).or_default().push(at);
+            }
+            "MOVE_ALONG_WAYPOINTS" => {
+                let (way, route, who) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                // Solo i plotoni sanno seguire un percorso.
+                if !self.patrol(who, route, way) {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+            }
             "ARMY_FLAG_HELD" => {
                 s.pop();
                 s.push(Value::bool(self.army.banner.is_some()));
@@ -1368,9 +1492,11 @@ impl Host for World {
             }
             "TOWN_IS_UNDER_TAKEOVER" => {
                 // L'ultimo valore è il giocatore che la conquista.
-                s.pop();
+                let side = number(s) as u32;
                 let town = self.number(s.pop().bits);
-                s.push(Value::bool(town.is_some_and(|n| self.under_takeover(n))));
+                s.push(Value::bool(
+                    town.is_some_and(|n| self.under_takeover(n, side)),
+                ));
             }
             "GET_PLATOON_OF_TYPE_IN_TOWN" => {
                 // Il tipo, prima della città, è sempre la fanteria.
@@ -1386,11 +1512,9 @@ impl Host for World {
             "GET_PLATOON_OF_PLAYER_NEAR_POSITION_IN_RADIUS" => {
                 s.pop();
                 let (reach, at) = (number(s), s.pop_vector());
-                // Per ora hanno plotoni solo le città di chi gioca.
-                *self.missing.entry(id).or_default() += 1;
-                let near = (number(s) == 0.0).then(|| self.platoon_near(at, reach));
+                let near = self.platoon_near(number(s) as u32, at, reach);
                 s.push(Value {
-                    bits: near.flatten().unwrap_or(0),
+                    bits: near.unwrap_or(0),
                     kind: OBJECT,
                 });
             }
@@ -1426,6 +1550,15 @@ impl Host for World {
                     self.enqueue(id, order);
                 }
             }
+            "ADD_OBJECT_TO_FRONT_OF_PLATOON_QUEUE" => {
+                let (id, target, action) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                let order = self.order_for(action, target);
+                let mut all = self.army.platoons.iter_mut();
+                if let Some((p, order)) = all.find(|p| p.id == id).zip(order) {
+                    p.orders.push_front(order);
+                    p.marching = None;
+                }
+            }
             "PLATOON_CURRENT_ACTION_IS_OBJECT" => {
                 let (target, action, id) = (s.pop().bits, s.pop().bits, s.pop().bits);
                 s.push(Value::bool(self.acts_on(id, action, target)));
@@ -1435,8 +1568,6 @@ impl Host for World {
                 s.push(Value::bool(self.moving(id)));
             }
             "GET_TOWN_STATUS" => {
-                // Lo stato delle città prese con le armi non è ancora chiaro.
-                *self.missing.entry(id).or_default() += 1;
                 let town = self.number(s.pop().bits);
                 let status = town.map_or(0, |n| self.town_status(n));
                 s.push(Value::int(status as i32));

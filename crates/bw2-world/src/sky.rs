@@ -1,11 +1,11 @@
 //! Ora del giorno e cieli particolari dei miracoli.
 //!
-//! Quanto dura una giornata e quanto si sposta il sole trascinandolo sono scelti a occhio.
+//! Quanto si sposta il sole trascinandolo è scelto a occhio.
 
 use crate::{camera::Glide, World};
 
-/// Secondi di un'ora di gioco: un giorno dura 48 minuti.
-const HOUR: f32 = 120.0;
+/// Ore di luce: gli script fanno cominciare la notte alle 21 e finire alle 3.
+const LIGHT: [f32; 2] = [3.0, 21.0];
 /// Ore per ogni radiante percorso dalla mano nel cielo.
 const DRAG: f32 = 12.0;
 /// Secondi che il sole impiega ad arrivare all'ora scelta.
@@ -24,6 +24,8 @@ struct Grasp {
 pub struct Sky {
     /// Può uscire da 0–24 mentre il sole gira.
     hour: Glide<1>,
+    /// Minuti veri che durano il giorno e la notte.
+    pub day: [f32; 2],
     /// Il tempo passa da solo.
     running: bool,
     /// La mano punta il cielo, e in che direzione.
@@ -39,6 +41,7 @@ impl Default for Sky {
     fn default() -> Self {
         Self {
             hour: Glide::still([12.0]),
+            day: [40.0, 10.0],
             running: true,
             aim: None,
             grasp: None,
@@ -139,7 +142,13 @@ impl Sky {
             self.hour.advance(dt);
         } else if self.running && !self.held() {
             let now = self.hour();
-            self.hour = Glide::still([now + dt / HOUR]);
+            let [from, to] = LIGHT;
+            let (hours, minutes) = if (from..to).contains(&now) {
+                (to - from, self.day[0])
+            } else {
+                (24.0 - to + from, self.day[1])
+            };
+            self.hour = Glide::still([now + dt * hours / (minutes * 60.0)]);
         }
         if let Some((_, much)) = &mut self.special {
             much.advance(dt);
@@ -173,11 +182,16 @@ mod tests {
         s.advance(0.6);
         assert!(!s.moving() && (s.hour() - 20.75).abs() < 0.01);
         s.run(false);
-        s.advance(HOUR);
+        s.advance(100.0);
         assert!((s.hour() - 20.75).abs() < 0.01);
         s.run(true);
-        s.advance(HOUR);
-        assert!((s.hour() - 21.75).abs() < 0.01);
+        // Di giorno un'ora dura 133 secondi, di notte 100.
+        s.set(12.0);
+        s.advance(40.0 * 60.0 / 18.0);
+        assert!((s.hour() - 13.0).abs() < 0.01);
+        s.set(22.0);
+        s.advance(100.0);
+        assert!((s.hour() - 23.0).abs() < 0.01);
     }
 
     #[test]

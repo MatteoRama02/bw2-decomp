@@ -2,8 +2,14 @@
 //!
 //! Grandezza, costo e tempo di conquista sono scelti a occhio: le tabelle non hanno intestazioni.
 
-use crate::{building::Shake, thing, town::flat, town::ORE, Act, Thing, Vec3, World};
-use bw2_script::vm::Value;
+use crate::{
+    battle::{ENEMY, HEED},
+    building::Shake,
+    thing,
+    town::flat,
+    town::ORE,
+    Act, Thing, Vec3, World,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Uomini di un plotone normale, e quanti ne bastano per formarne uno.
@@ -19,10 +25,8 @@ const DOOR: Vec3 = [2.5, 0.0, 8.5];
 /// Quanto è alta la bandiera sopra il plotone.
 const ALOFT: f32 = 2.5;
 const BANNER: &str = "m_bannergreekmelee";
-const WARRIOR: &str = "s_greekwarriord";
-const SWORD: &str = "m_greekswordb";
 /// Passo di marcia, in unità al turno.
-const MARCH: f32 = 0.2;
+pub(crate) const MARCH: f32 = 0.2;
 /// Distanza fra un uomo e l'altro, e uomini per fila.
 const GAP: f32 = 1.5;
 const FILE: usize = 5;
@@ -35,44 +39,67 @@ const BEFORE: f32 = 16.0;
 const TAKING: f32 = 30.0;
 /// Giocatori: chi gioca, il nemico e nessuno.
 pub(crate) const PLAYER: u32 = 0;
-const NEUTRAL: u32 = 7;
+pub(crate) const NEUTRAL: u32 = 7;
 /// Azioni dei plotoni per gli script: andare in un posto e conquistare una città.
 const TAKE: u32 = 21;
+const ATTACK: [u32; 2] = [14, 28];
+/// Ordini in coda al massimo. Uno script dell'isola 4 guarda la coda del plotone sbagliato e
+/// aggiunge lo stesso giro a ogni turno.
+const QUEUE: usize = 100;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Order {
     Go(Vec3),
     /// Una città: il suo numero, il posto e l'oggetto indicato dagli script.
     Take(u32, Vec3, Option<u32>),
+    /// Un plotone nemico, e dov'era quando ci si è messi in marcia.
+    Fight(u32, Vec3),
 }
 
 impl Order {
     fn place(&self) -> Vec3 {
         match self {
-            Order::Go(at) | Order::Take(_, at, _) => *at,
+            Order::Go(at) | Order::Take(_, at, _) | Order::Fight(_, at) => *at,
         }
     }
 }
 
 #[derive(Debug, Clone)]
-struct Platoon {
-    id: u32,
-    flag: u32,
-    town: u32,
-    men: Vec<u32>,
+pub(crate) struct Platoon {
+    pub id: u32,
+    pub flag: u32,
+    /// I predoni non ne hanno una.
+    pub town: Option<u32>,
+    /// Il giocatore scelto dagli script; se manca conta la città.
+    pub owner: Option<u32>,
+    /// Riga della tabella dei soldati, che comprende il livello.
+    pub kind: usize,
+    pub men: Vec<u32>,
     /// Chi deve ancora passare dall'Armeria a prendere le armi, e dov'è la porta.
-    unarmed: HashSet<u32>,
-    door: Vec3,
-    orders: VecDeque<Order>,
+    pub unarmed: HashSet<u32>,
+    pub door: Vec3,
+    pub orders: VecDeque<Order>,
     /// Direzione in cui sono schierati.
-    ahead: [f32; 2],
+    pub ahead: [f32; 2],
     /// Ultimo ordine per cui si è già in marcia.
-    marching: Option<Order>,
+    pub marching: Option<Order>,
+    /// Nemici uccisi.
+    pub kills: u32,
+    /// Plotone con cui sta combattendo.
+    pub foe: Option<u32>,
+    /// Avversario di ognuno, e quando colpirà di nuovo.
+    pub duels: HashMap<u32, (u32, f32)>,
+    /// Affronta i nemici che vede.
+    pub wary: bool,
+    /// Città che difende.
+    pub guards: Option<u32>,
+    /// Fino a quando un ordine vale più dei nemici vicini.
+    pub heed: f32,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Army {
-    platoons: Vec<Platoon>,
+    pub platoons: Vec<Platoon>,
     /// Bandiera di ogni Armeria.
     roofs: HashMap<u32, u32>,
     /// Bandiera in mano a chi gioca.
@@ -80,13 +107,21 @@ pub(crate) struct Army {
     /// Bandiere posate finora.
     pub dropped: u32,
     /// Quanto è avanti la conquista di ogni città, da 0 a 1.
-    taking: HashMap<u32, f32>,
+    taking: HashMap<u32, (f32, u32)>,
+    /// Città prese con la forza.
+    pub stormed: HashSet<u32>,
+    /// Percorsi preparati dagli script.
+    pub routes: HashMap<u32, Vec<Vec3>>,
+    /// Soldati caduti, e quando.
+    pub fallen: Vec<(u32, f32)>,
+    /// Livello dei nuovi plotoni di chi gioca.
+    pub start: u32,
     /// Città che gli script non lasciano conquistare con la forza.
     pub shielded: HashSet<u32>,
 }
 
 /// Posto di un uomo nella formazione, che guarda nella direzione data.
-fn rank(at: Vec3, [fx, fz]: [f32; 2], i: usize, men: usize) -> Vec3 {
+pub(crate) fn rank(at: Vec3, [fx, fz]: [f32; 2], i: usize, men: usize) -> Vec3 {
     let side = (i % FILE) as f32 - (FILE - 1) as f32 / 2.0;
     let back = (i / FILE) as f32 - (men.div_ceil(FILE) - 1) as f32 / 2.0;
     let (side, back) = (side * GAP, back * GAP);
@@ -106,6 +141,10 @@ impl World {
     /// Di chi è una cosa, per gli script: 0 chi gioca, 1 il nemico.
     pub(crate) fn owner(&self, id: u32) -> Option<f32> {
         let t = self.things.get(&id)?;
+        if t.kind == thing::PLATOON {
+            let p = self.platoon(id);
+            return Some(p.map_or(ENEMY, |p| self.flock_side(p)) as f32);
+        }
         let town = self.migrating_to(id).or(t.town)?;
         if self.ours(Some(town)) {
             return Some(PLAYER as f32);
@@ -113,7 +152,7 @@ impl World {
         Some(self.owners.get(&town).copied().unwrap_or(NEUTRAL) as f32)
     }
 
-    fn platoon(&self, id: u32) -> Option<&Platoon> {
+    pub(crate) fn platoon(&self, id: u32) -> Option<&Platoon> {
         self.army.platoons.iter().find(|p| p.id == id)
     }
 
@@ -130,12 +169,19 @@ impl World {
             self.command();
             return true;
         }
-        let kind = over.and_then(|id| self.things.get(&id)).map(|t| t.kind);
-        if kind == Some(thing::BANNER) {
+        // Le bandiere dei nemici non si prendono.
+        let flag = over.is_some_and(|id| {
+            let mut all = self.army.platoons.iter();
+            match all.find(|p| p.flag == id) {
+                Some(p) => self.flock_side(p) == PLAYER,
+                None => self.armoury_of(id).is_some(),
+            }
+        });
+        if flag {
             self.army.banner = over;
             self.hand.shake = Shake::from(self.hand.position);
         }
-        kind == Some(thing::BANNER)
+        flag
     }
 
     /// Posa la bandiera in mano: chi la segue obbedisce.
@@ -161,11 +207,23 @@ impl World {
             self.disband(id);
             return;
         }
-        let order = self.town_at(at).map_or(Order::Go(at), |(number, place)| {
-            Order::Take(number, place, None)
-        });
+        let order = match (self.hostile_near(PLAYER, at, POINTED), self.town_at(at)) {
+            // Fra una città e chi le sta vicino vale il bersaglio più vicino al clic.
+            (Some(foe), town)
+                if town.is_none_or(|(_, c)| flat(c, at) > flat(self.position(foe), at)) =>
+            {
+                Order::Fight(foe, at)
+            }
+            (_, Some((number, place))) => Order::Take(number, place, None),
+            _ => Order::Go(at),
+        };
+        let heed = match order {
+            Order::Go(_) => self.clock + HEED,
+            _ => 0.0,
+        };
         if let Some(p) = self.army.platoons.iter_mut().find(|p| p.id == id) {
             p.orders = VecDeque::from([order]);
+            p.heed = heed;
         }
     }
 
@@ -195,16 +253,9 @@ impl World {
         };
         let door = self.on_ground(door);
         let mut men: Vec<(f32, u32)> = self
-            .things
-            .iter()
-            .filter(|(_, t)| {
-                t.kind == thing::VILLAGER
-                    && t.town == Some(town)
-                    && t.sub_kind < 35
-                    && t.platoon.is_none()
-                    && !(t.scripted || t.carried || t.limbo || t.is_dead())
-            })
-            .map(|(&id, t)| (flat(t.position, here), id))
+            .recruits(town)
+            .into_iter()
+            .map(|id| (flat(self.position(id), here), id))
             .collect();
         men.sort_by(|a, b| a.0.total_cmp(&b.0));
         let storage = self.storage_of(Some(town));
@@ -224,7 +275,6 @@ impl World {
         let mut platoon = Thing::new(thing::PLATOON, 0, here);
         platoon.town = Some(town);
         self.things.insert(id, platoon);
-        let flag = self.raise_flag(here, town);
         for (i, &m) in men.iter().enumerate() {
             if let Some(t) = self.things.get_mut(&m) {
                 (t.trade, t.tool, t.platoon) = (None, None, Some(id));
@@ -232,23 +282,16 @@ impl World {
             let to = rank(door, [1.0, 0.0], i, 1);
             self.send(m, self.on_ground([to[0], to[1], door[2]]));
         }
-        self.army.platoons.push(Platoon {
-            id,
-            flag,
-            town,
-            unarmed: men.iter().copied().collect(),
-            men,
-            door,
-            orders: VecDeque::from([Order::Go(at)]),
-            ahead: [0.0, 1.0],
-            marching: None,
-        });
+        let kind = self.kind_in(town, self.army.start);
+        let unarmed = men.iter().copied().collect();
+        self.muster(id, Some(town), kind, men, unarmed, door);
+        self.enqueue(id, Some(Order::Go(at)));
     }
 
-    fn raise_flag(&mut self, at: Vec3, town: u32) -> u32 {
+    pub(crate) fn raise_flag(&mut self, at: Vec3, town: Option<u32>, mesh: &str) -> u32 {
         let mut flag = Thing::new(thing::BANNER, 0, at);
-        flag.mesh = Some(BANNER.into());
-        flag.town = Some(town);
+        flag.mesh = Some(mesh.into());
+        flag.town = town;
         flag.facing = [0.0, 1.0];
         let id = self.new_id().bits;
         self.things.insert(id, flag);
@@ -256,7 +299,7 @@ impl World {
     }
 
     /// I soldati tornano abitanti.
-    fn disband(&mut self, id: u32) {
+    pub(crate) fn disband(&mut self, id: u32) {
         let Some(i) = self.army.platoons.iter().position(|p| p.id == id) else {
             return;
         };
@@ -278,23 +321,34 @@ impl World {
     /// Un momento della vita dell'esercito.
     pub(crate) fn drill(&mut self, dt: f32) {
         self.keep_roofs();
+        self.battle();
         if self.army.banner.is_some() && self.hand.shake.follow(self.hand.position, self.clock) {
             self.army.banner = None;
         }
-        let mut taken: HashMap<u32, f32> = HashMap::new();
+        let mut taken: HashMap<u32, (f32, u32)> = HashMap::new();
         let mut platoons = std::mem::take(&mut self.army.platoons);
         let mut lost = Vec::new();
         for p in &mut platoons {
             let alive = |id: &u32| self.things.get(id).is_some_and(|t| !t.is_dead());
             p.men.retain(alive);
-            if p.men.is_empty() {
+            if p.men.is_empty() || !self.things.contains_key(&p.id) {
                 lost.push(p.id);
+                continue;
+            }
+            if self.away(p.id) {
                 continue;
             }
             self.arm(p);
             self.gather_round(p);
+            if p.foe.is_some() {
+                continue;
+            }
             if let Some((town, men)) = self.obey(p) {
-                *taken.entry(town).or_default() += men as f32 / MEN as f32;
+                let side = self.flock_side(p);
+                let entry = taken.entry(town).or_insert((0.0, side));
+                if entry.1 == side {
+                    entry.0 += men as f32 / MEN as f32;
+                }
             }
         }
         self.army.platoons = platoons;
@@ -302,12 +356,14 @@ impl World {
             self.disband(id);
         }
         // Senza più soldati attorno la città si riprende subito.
-        self.army.taking.retain(|town, _| taken.contains_key(town));
-        for (town, strength) in taken {
-            let done = self.army.taking.entry(town).or_default();
+        self.army
+            .taking
+            .retain(|town, (_, side)| taken.get(town).is_some_and(|t| t.1 == *side));
+        for (town, (strength, side)) in taken {
+            let (done, _) = self.army.taking.entry(town).or_insert((0.0, side));
             *done += strength * dt * self.speed / TAKING;
             if *done >= 1.0 {
-                self.conquer(town);
+                self.conquer(town, side);
             }
         }
     }
@@ -329,7 +385,7 @@ impl World {
         }
         for (id, town, at) in armouries {
             if !self.army.roofs.contains_key(&id) {
-                let flag = self.raise_flag(at, town);
+                let flag = self.raise_flag(at, Some(town), BANNER);
                 self.army.roofs.insert(id, flag);
             }
         }
@@ -337,7 +393,8 @@ impl World {
 
     /// Chi è arrivato alla porta dell'Armeria ne esce soldato.
     fn arm(&mut self, p: &mut Platoon) {
-        let (door, men) = (p.door, &p.men);
+        let (door, men, kind) = (p.door, &p.men, p.kind);
+        let mut ready = Vec::new();
         p.unarmed.retain(|id| {
             if !men.contains(id) {
                 return false;
@@ -348,13 +405,11 @@ impl World {
             if t.carried || flat(t.position, door) > 5.0 {
                 return true;
             }
-            t.mesh = Some(WARRIOR.into());
-            t.gait = Some("a_p_meleecombat_soldier_march".into());
-            t.tool = Some(SWORD);
-            t.set_property(thing::SPEED, Value::float(MARCH), None);
             t.walk = None;
+            ready.push(*id);
             false
         });
+        ready.into_iter().for_each(|id| self.dress(id, kind));
         let late: Vec<u32> = p.unarmed.iter().copied().collect();
         for id in late {
             let t = &self.things[&id];
@@ -375,16 +430,29 @@ impl World {
             std::array::from_fn(|i| a[i] + t.position[i])
         });
         let at: Vec3 = sum.map(|v| v / p.men.len() as f32);
+        let ours = self.flock_side(p) == PLAYER;
         if let Some(t) = self.things.get_mut(&p.id) {
             t.position = at;
         }
         if let Some(t) = self.things.get_mut(&p.flag) {
             t.position = [at[0], at[1] + ALOFT, at[2]];
+            t.fixed = !ours;
         }
     }
 
     /// Esegue il primo ordine; se sta conquistando una città dice quale e con quanti uomini.
     fn obey(&mut self, p: &mut Platoon) -> Option<(u32, usize)> {
+        // Chi insegue corregge la strada, e smette quando il nemico non c'è più.
+        if let Some(Order::Fight(foe, at)) = p.orders.front_mut() {
+            match self.things.get(foe).map(|t| t.position) {
+                Some(now) if flat(now, *at) > 8.0 => *at = now,
+                Some(_) => {}
+                None => {
+                    p.orders.pop_front();
+                    p.marching = None;
+                }
+            }
+        }
         let order = p.orders.front()?.clone();
         let goal = order.place();
         let armed = |id: &&u32| !p.unarmed.contains(id);
@@ -399,7 +467,7 @@ impl World {
             let ahead = p.ahead;
             // Una città si assedia da davanti, non da dentro il suo Centro.
             let short = match order {
-                Order::Go(_) => 0.0,
+                Order::Go(_) | Order::Fight(..) => 0.0,
                 Order::Take(..) => BEFORE,
             };
             let goal = [
@@ -424,14 +492,14 @@ impl World {
         }
         let moving = men.iter().any(|id| self.things[id].walk.is_some());
         match order {
-            Order::Go(_) if !moving => {
+            Order::Go(_) | Order::Fight(..) if !moving => {
                 p.orders.pop_front();
                 p.marching = None;
                 None
             }
-            Order::Go(_) => None,
+            Order::Go(_) | Order::Fight(..) => None,
             Order::Take(town, ..) => {
-                if self.ours(Some(town)) {
+                if self.side(Some(town)) == self.flock_side(p) {
                     p.orders.pop_front();
                     p.marching = None;
                     for (i, id) in men.iter().enumerate() {
@@ -453,10 +521,20 @@ impl World {
         }
     }
 
-    /// Una città passa a chi gioca, con tutti i suoi abitanti.
-    fn conquer(&mut self, town: u32) {
+    /// Una città passa a un altro giocatore, con tutti i suoi abitanti; i suoi soldati lasciano
+    /// le armi. La città principale di chi gioca per ora non si può perdere.
+    fn conquer(&mut self, town: u32, side: u32) {
         self.army.taking.remove(&town);
-        self.owners.insert(town, PLAYER);
+        if self.player_town == Some(town) {
+            return;
+        }
+        let all = self.army.platoons.iter();
+        let all = all.filter(|p| p.town == Some(town)).map(|p| p.id);
+        all.collect::<Vec<_>>()
+            .into_iter()
+            .for_each(|id| self.disband(id));
+        self.owners.insert(town, side);
+        self.army.stormed.insert(town);
         if let Some(flag) = self.leaving(town) {
             self.turn_away(flag);
         }
@@ -465,21 +543,22 @@ impl World {
     pub(crate) fn recruiting(&self, id: u32) -> bool {
         let town = self.number(id);
         let mut all = self.army.platoons.iter();
-        all.any(|p| (p.id == id || Some(p.town) == town) && !p.unarmed.is_empty())
+        all.any(|p| (p.id == id || (town.is_some() && p.town == town)) && !p.unarmed.is_empty())
     }
 
-    pub(crate) fn under_takeover(&self, town: u32) -> bool {
-        self.army.taking.contains_key(&town)
+    pub(crate) fn under_takeover(&self, town: u32, side: u32) -> bool {
+        self.army.taking.get(&town).is_some_and(|t| t.1 == side)
     }
 
     pub(crate) fn platoon_in(&self, town: u32) -> Option<u32> {
         let mut all = self.army.platoons.iter();
-        all.find(|p| p.town == town).map(|p| p.id)
+        all.find(|p| p.town == Some(town)).map(|p| p.id)
     }
 
-    pub(crate) fn platoon_near(&self, at: Vec3, reach: f32) -> Option<u32> {
+    pub(crate) fn platoon_near(&self, side: u32, at: Vec3, reach: f32) -> Option<u32> {
         let all = self.army.platoons.iter();
-        all.map(|p| (flat(self.position(p.id), at), p.id))
+        all.filter(|p| self.flock_side(p) == side)
+            .map(|p| (flat(self.position(p.id), at), p.id))
             .filter(|(d, _)| *d <= reach)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id)
@@ -499,6 +578,7 @@ impl World {
         let town = self.things.get(&target).and_then(|t| t.town);
         match order {
             Some(Order::Take(number, ..)) => action == TAKE && Some(*number) == town,
+            Some(Order::Fight(foe, _)) => ATTACK.contains(&action) && *foe == target,
             _ => false,
         }
     }
@@ -506,8 +586,12 @@ impl World {
     pub(crate) fn enqueue(&mut self, id: u32, order: Option<Order>) {
         if let Some(p) = self.army.platoons.iter_mut().find(|p| p.id == id) {
             match order {
-                Some(order) => p.orders.push_back(order),
-                None => p.orders.clear(),
+                Some(order) if p.orders.len() < QUEUE => p.orders.push_back(order),
+                Some(_) => {}
+                None => {
+                    p.orders.clear();
+                    p.marching = None;
+                }
             }
         }
     }
@@ -517,6 +601,14 @@ impl World {
         let t = self.things.get(&target)?;
         Some(match t.town {
             Some(town) if action == TAKE => Order::Take(town, t.position, Some(target)),
+            _ if ATTACK.contains(&action) => {
+                let platoon = if t.kind == thing::PLATOON {
+                    Some(target)
+                } else {
+                    t.platoon
+                };
+                platoon.map_or(Order::Go(t.position), |p| Order::Fight(p, t.position))
+            }
             _ => Order::Go(t.position),
         })
     }

@@ -53,6 +53,19 @@ pub fn rows(text: &str) -> Vec<(&str, Vec<f32>)> {
     text.lines().filter_map(row).collect()
 }
 
+/// Tipi di soldato di `GameBalanceArmy.txt`, nell'ordine in cui li numerano gli script: attacco,
+/// difesa, salute, portata, avvistamento, vittime per salire di livello e se tira con l'arco.
+/// Le colonne non hanno nome: si riconoscono da come cambiano con il livello e con l'arma.
+pub fn soldiers(text: &str) -> Vec<[f32; 7]> {
+    const COLUMNS: [usize; 7] = [14, 15, 67, 21, 24, 52, 17];
+    let known = rows(text)
+        .into_iter()
+        .filter(|(n, _)| n.starts_with("PLATOON_INFO_"));
+    known
+        .map(|(_, v)| COLUMNS.map(|c| v.get(c).copied().unwrap_or(1.0)))
+        .collect()
+}
+
 /// Prezzo, stato iniziale e gruppo di ogni voce di `GameBalanceArtefact.txt`.
 pub fn artefacts(text: &str) -> Vec<[f32; 3]> {
     let known = rows(text)

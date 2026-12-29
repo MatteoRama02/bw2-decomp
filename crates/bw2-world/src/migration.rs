@@ -29,6 +29,8 @@ const BANNERS: [&str; 2] = [
 /// Stati di una città per gli script: con gli abitanti in attesa al confine, appena accolti e
 /// infine trasferiti, quando la città conta come presa. Durante il viaggio non se ne conosce uno.
 const WAITING: u32 = 2;
+/// Presa con la forza: chiude l'isola 4 come un trasferimento riuscito.
+const STORMED: u32 = 5;
 const WELCOMED: u32 = 3;
 const MOVED: u32 = 1;
 /// Secondi in cui una città risulta appena accolta.
@@ -105,6 +107,7 @@ impl World {
         let mut all = self.migrations.under_way.iter();
         match all.find(|m| m.from == town) {
             Some(m) if waits(m) => WAITING,
+            _ if self.army.stormed.contains(&town) => STORMED,
             _ => 0,
         }
     }

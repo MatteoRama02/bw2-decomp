@@ -401,6 +401,7 @@ fn rehearse(
     };
     // Con i comandi della telecamera si guarda da dove essa si trova, come nella finestra.
     let steers = moves.iter().any(|m| m.steer.is_some());
+    let mut owners = std::collections::HashMap::new();
     let mut steer = steer::Steer::default();
     let mut free = watch(first);
     if let (true, Some(c)) = (steers, scene.camera) {
@@ -594,6 +595,11 @@ fn rehearse(
             }
         }
         hand::exchange(&mut hand, Some(show.world()), &mut stage.renderer);
+        for (town, owner) in &show.world().owners {
+            if owners.insert(*town, *owner) != Some(*owner) && i > 0 {
+                println!("{now:6.1}  la città {town} passa al giocatore {owner}");
+            }
+        }
         // Ogni tanto si disegna: è così che si caricano i modelli e le loro misure.
         if i % 10 == 0 {
             stage.draw(&frame);

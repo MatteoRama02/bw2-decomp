@@ -129,6 +129,11 @@ impl Show {
         world.fixtures.clone_from(&scene.fixtures);
         world.player_town = scene.player_town;
         world.owners.clone_from(&scene.owners);
+        world.tribes.clone_from(&scene.tribes);
+        world.soldiers.clone_from(&scene.soldiers);
+        if let Some(minutes) = scene.day {
+            world.sky.day = minutes;
+        }
         world.toolbar.artefacts.clone_from(&scene.artefacts);
         world.costs.clone_from(&scene.costs);
         world.water = scene.terrain.water;
@@ -146,6 +151,16 @@ impl Show {
             // Per cominciare da metà partita: la Barra strumenti c'è già.
             if name == "#barra" {
                 game.world.toolbar.present = true;
+                continue;
+            }
+            // `#plotone=TIPO/X/Z/UOMINI` schiera dei soldati, con il tipo numerato come negli script.
+            if let Some(troop) = name.strip_prefix("#plotone=") {
+                let v = troop.split('/').map(str::parse::<f32>);
+                let v = v.collect::<std::result::Result<Vec<_>, _>>()?;
+                let [kind, x, z, men] = v[..] else {
+                    return Err("plotone: servono tipo, x, z e uomini".into());
+                };
+                game.world.station(kind as usize, [x, z], men as usize);
                 continue;
             }
             if let Some((name, value)) = name.split_once('=') {
@@ -391,7 +406,7 @@ impl Show {
                     own.as_deref().unwrap_or_default(),
                     walking.unwrap_or(now + id as f32 * 0.37),
                 ),
-                (.., Some(_)) if t.is_dead() => ("a_p_dead1", 0.0),
+                (None, .., Some(_)) if t.is_dead() => ("a_p_dead1", 0.0),
                 (Some((clip, time)), ..) => (clip, time),
                 (None, Some(time), Some(look)) => {
                     // L'animazione tiene il passo della velocità scelta dallo script.
@@ -468,6 +483,9 @@ impl Show {
 
     /// Elenca le funzioni del gioco che la scena ha chiesto e che non esistono ancora.
     pub fn report(&self) {
+        for (side, men, [x, _, z], orders) in self.game.world.roll_call() {
+            println!("plotone del giocatore {side}: {men} uomini a {x:.0},{z:.0}, {orders} ordini");
+        }
         let running: Vec<String> = self
             .game
             .vm

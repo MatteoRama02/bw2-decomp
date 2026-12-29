@@ -1913,3 +1913,162 @@ fn scripts_learn_that_the_player_moved_the_sun() {
     assert!(!is(&mut w, "SKY_IS_IN_TRANSITION", &[]));
     assert!((read(&mut w, "GET_GAME_TIME", &[]) - 23.0).abs() < 0.01);
 }
+
+/// Un plotone creato da uno script: la riga della tabella, il posto e quanti uomini.
+fn troop(w: &mut World, kind: i32, x: f32, size: f32) -> Value {
+    let mut all = vec![Value::int(kind)];
+    all.extend([x, 0.0, 200.0, size, 0.0].map(Value::float));
+    named(w, "CREATE_PLATOON", &all).pop()
+}
+
+fn size(w: &mut World, platoon: Value) -> f32 {
+    let ask = "GET_NUMBER_OF_VILLAGERS_IN_PLATOON";
+    named(w, ask, &[platoon]).pop().as_f32()
+}
+
+#[test]
+fn enemy_platoons_fight_until_one_is_gone() {
+    let (mut w, mine, _) = neighbours();
+    let ours = troop(&mut w, 60, 0.0, 20.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    // I predoni non appartengono a nessuno e sono nemici di tutti.
+    let raiders = troop(&mut w, 101, 60.0, 6.0);
+    assert_eq!((owner(&mut w, ours), owner(&mut w, raiders)), (0.0, 1.0));
+    let count = |w: &mut World, side: f32| {
+        let ask = "GET_NUM_OF_PLATOON_WARRIROS_OF_PLAYER";
+        named(w, ask, &[Value::float(side)]).pop().as_f32()
+    };
+    assert_eq!((count(&mut w, 0.0), count(&mut w, 1.0)), (20.0, 6.0));
+    // Da lontano non si vedono.
+    seconds(&mut w, 10.0);
+    assert!(!is(&mut w, "GAME_PLATOON_FIGHTING", &[raiders]));
+    // Un clic sui nemici manda all'attacco.
+    let here = w.things()[&ours.bits].position;
+    let flag = banner_near(&mut w, here[0], here[2]);
+    click(&mut w, Some(flag.bits), here[0], here[2]);
+    click(&mut w, None, 60.0, 200.0);
+    let attack = [ours, Value::int(14), raiders];
+    assert!(is(&mut w, "PLATOON_CURRENT_ACTION_IS_OBJECT", &attack));
+    seconds(&mut w, 30.0);
+    assert!(is(&mut w, "PLATOON_MELEE_FIGHTING", &[ours]));
+    assert!(is(&mut w, "GAME_PLATOON_FIGHTING", &[raiders]));
+    seconds(&mut w, 200.0);
+    assert!(!is(&mut w, "THING_VALID", &[raiders]));
+    let left = size(&mut w, ours);
+    assert!((10.0..=20.0).contains(&left), "{left}");
+    assert!(!is(&mut w, "GAME_PLATOON_FIGHTING", &[ours]));
+    assert!(is(&mut w, "IS_PLATOON_IDLE", &[ours]));
+    // Sei nemici uccisi bastano per salire di livello.
+    let level = named(&mut w, "GET_PLATOON_EXPERIENCE", &[ours]).pop();
+    assert!(level.as_f32() >= 1.0);
+    // I corpi spariscono.
+    assert!(!w.things().values().any(|t| t.is_dead()));
+}
+
+#[test]
+fn platoons_patrol_defend_and_obey_their_town() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    let guard = troop(&mut w, 80, 0.0, 10.0);
+    named(&mut w, "FLOCK_ATTACH", &[guard, other, Value::int(0)]);
+    assert_eq!(owner(&mut w, guard), 1.0);
+    let mut route = [59, 5000].map(Value::int).to_vec();
+    route.extend([0.0; 3].map(Value::float));
+    let route = named(&mut w, "CREATE", &route).pop();
+    for x in [10.0, 20.0, 30.0] {
+        let at = [x, 0.0, 200.0].map(Value::float);
+        named(&mut w, "ADD_WAYPOINT", &[at[0], at[1], at[2], route]);
+    }
+    for way in [1, 2] {
+        named(
+            &mut w,
+            "MOVE_ALONG_WAYPOINTS",
+            &[guard, route, Value::int(way)],
+        );
+    }
+    let orders = |w: &mut World| {
+        let ask = "GET_SIZE_OF_PLATOON_ACTION_QUEUE";
+        named(w, ask, &[guard]).pop().as_f32()
+    };
+    assert_eq!(orders(&mut w), 6.0);
+    seconds(&mut w, 60.0);
+    assert_eq!(orders(&mut w), 0.0);
+    for _ in 0..50 {
+        let along = [guard, route, Value::int(1)];
+        named(&mut w, "MOVE_ALONG_WAYPOINTS", &along);
+    }
+    assert_eq!(orders(&mut w), 100.0, "la coda ha un limite");
+    named(&mut w, "CLEAR_PLATOON_ACTIONS", &[guard]);
+    // Chi difende la città accorre quando un plotone nemico si avvicina al Centro.
+    let respond = "SET_PLATOON_RESPONSE_TO_TOWN_ATTACK";
+    named(&mut w, respond, &[Value::int(1), guard, other]);
+    let ours = troop(&mut w, 60, 0.0, 20.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    let silent = "SET_PLATOON_RESPONSE_TO_LOCAL_PLATOON_ATTACK";
+    named(&mut w, silent, &[Value::int(0), ours]);
+    let take = [Value::int(21), other, ours];
+    named(&mut w, "ADD_OBJECT_TO_PLATOON_QUEUE", &take);
+    seconds(&mut w, 400.0);
+    assert!(!is(&mut w, "THING_VALID", &[guard]));
+    assert_eq!((owner(&mut w, other), status(&mut w, other)), (0.0, 5));
+}
+
+#[test]
+fn enemy_towns_recruit_and_conquer() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    let can = [other, Value::int(0), Value::float(30.0)];
+    assert!(!is(&mut w, "CAN_TOWN_RECRUIT_PLATOON_OF_SIZE", &can));
+    let free = named(&mut w, "ID_ADULT_SIZE", &[other]).pop().as_f32();
+    let want = [Value::int(0), other, Value::float(free)];
+    let platoon = named(&mut w, "TOWN_RECRUIT_PLATOON_OF_SIZE", &want).pop();
+    assert_eq!((size(&mut w, platoon), owner(&mut w, platoon)), (free, 1.0));
+    seconds(&mut w, 60.0);
+    assert!(!is(&mut w, "IS_OBJECT_RECRUITING", &[platoon]));
+    // Se la città cade, i suoi soldati depongono le armi.
+    let ours = troop(&mut w, 69, 0.0, 20.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    let take = [Value::int(21), other, ours];
+    named(&mut w, "ADD_OBJECT_TO_PLATOON_QUEUE", &take);
+    seconds(&mut w, 400.0);
+    assert_eq!(owner(&mut w, other), 0.0);
+    assert!(!is(&mut w, "THING_VALID", &[platoon]));
+}
+
+#[test]
+fn scripts_stage_own_and_delete_platoons() {
+    let mut w = world();
+    let one = troop(&mut w, 5, 0.0, 5.0);
+    let two = troop(&mut w, 65, 8.0, 5.0);
+    let own = |w: &mut World, p: Value, side: f32| {
+        named(w, "SET_PROPERTY", &[Value::int(22), p, Value::float(side)]);
+    };
+    own(&mut w, one, 1.0);
+    own(&mut w, two, 0.0);
+    assert_eq!((owner(&mut w, one), owner(&mut w, two)), (1.0, 0.0));
+    // Finché sono da parte non combattono.
+    named(&mut w, "MOVE_OBJECT_TO_LIMBO", &[two]);
+    seconds(&mut w, 10.0);
+    assert!(!is(&mut w, "GAME_PLATOON_FIGHTING", &[one]));
+    let mut release = vec![two];
+    release.extend([Value::float(0.0); 3]);
+    release.push(Value::bool(false));
+    named(&mut w, "RELEASE_OBJECT_FROM_LIMBO", &release);
+    let charge = [Value::int(28), two, one];
+    named(&mut w, "ADD_OBJECT_TO_FRONT_OF_PLATOON_QUEUE", &charge);
+    seconds(&mut w, 5.0);
+    assert!(is(&mut w, "GAME_PLATOON_FIGHTING", &[one]));
+    // Cancellato il plotone, spariscono anche gli uomini.
+    let kind = |w: &World| w.things().values().filter(|t| t.is_person()).count();
+    let before = kind(&w);
+    let left = size(&mut w, two) as usize;
+    named(
+        &mut w,
+        "OBJECT_DELETE",
+        &[two, Value::int(0), Value::float(0.0)],
+    );
+    assert_eq!(kind(&w), before - left);
+    assert!(!is(&mut w, "THING_VALID", &[two]));
+    seconds(&mut w, 1.0);
+    assert!(!is(&mut w, "GAME_PLATOON_FIGHTING", &[one]));
+}

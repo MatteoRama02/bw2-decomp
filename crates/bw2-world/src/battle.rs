@@ -25,6 +25,9 @@ const PAUSE: f32 = 1.8;
 const RELOAD: f32 = 3.5;
 /// Da quanto vicino si colpisce con la spada.
 const REACH: f32 = 1.8;
+/// Velocità di una freccia, e secondi per tendere l'arco.
+const ARROW: f32 = 30.0;
+const LOOSE: f32 = 0.6;
 /// Gli arcieri si fermano un po' prima della portata massima.
 const SHOOT: f32 = 0.8;
 /// Un nemico che si allontana più di così, rispetto a quanto lontano lo si nota, è perso.
@@ -173,6 +176,20 @@ impl World {
         .collect()
     }
 
+    /// Frecce in volo: dove sono e in che direzione vanno.
+    pub fn arrows(&self) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
+        let flying = self.army.arrows.iter().filter(|a| self.clock >= a.2);
+        flying.map(|&(a, b, since)| {
+            let long = flat(a, b).max(0.1);
+            let part = ((self.clock - since) * ARROW / long).min(1.0);
+            let mut at: Vec3 = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part);
+            // Una parabola, più alta quanto più lontano è il bersaglio.
+            at[1] += long * 0.6 * part * (1.0 - part);
+            let rise = (b[1] - a[1]) / long + 0.6 * (1.0 - 2.0 * part);
+            (at, [(b[0] - a[0]) / long, rise, (b[2] - a[2]) / long])
+        })
+    }
+
     /// Soldati di un giocatore.
     pub(crate) fn warriors(&self, side: u32) -> usize {
         let all = self.army.platoons.iter();
@@ -233,6 +250,7 @@ impl World {
             orders: VecDeque::new(),
             ahead: [0.0, 1.0],
             marching: None,
+            legs: VecDeque::new(),
             kills: 0,
             foe: None,
             duels: HashMap::new(),
@@ -341,6 +359,10 @@ impl World {
     /// Chi vede un nemico lo affronta.
     pub(crate) fn battle(&mut self) {
         self.bury();
+        let now = self.clock;
+        self.army
+            .arrows
+            .retain(|(a, b, t)| (now - t) * ARROW < flat(*a, *b));
         let posts: Vec<Post> = self
             .army
             .platoons
@@ -421,7 +443,11 @@ impl World {
         }
         let sight = self.soldier(p.kind).sight;
         let far = |q: &Post| flat(q.at, me.at);
-        let hostile = |q: &&Post| q.side != me.side && !q.men.is_empty();
+        // Con la spada non si raggiunge chi sta dall'altra parte di un muro.
+        let bows = self.soldier(p.kind).range > 0.0;
+        let hostile = |q: &&Post| {
+            q.side != me.side && !q.men.is_empty() && (bows || !self.walled(me.at, q.at, me.side))
+        };
         let foes = || posts.iter().filter(hostile);
         if let Some(q) = foes().find(|q| Some(q.id) == p.foe && far(q) < sight * CHASE) {
             return Some(q.id);
@@ -463,6 +489,7 @@ impl World {
     }
 
     fn duel(&mut self, p: &mut Platoon, foe: &Post) {
+        let me_side = self.flock_side(p);
         let me = self.soldier(p.kind);
         let other = self.soldier(foe.kind);
         let reach = REACH.max(me.range * SHOOT);
@@ -490,6 +517,9 @@ impl World {
             p.duels.insert(id, (target, next));
             let to = self.position(target);
             if flat(at, to) > reach {
+                if self.walled(at, to, me_side) {
+                    continue;
+                }
                 let going = self.things[&id].walk.as_ref().map(|w| w.to);
                 if going.is_none_or(|w| flat(w, to) > 1.0) {
                     self.send(id, to);
@@ -518,6 +548,10 @@ impl World {
                     time: 0.0,
                     loops: 1.0,
                 });
+            }
+            if me.range > 0.0 {
+                let up = |[x, y, z]: Vec3| [x, y + 1.4, z];
+                self.army.arrows.push((up(at), up(to), self.clock + LOOSE));
             }
             let late = self.random(0.0, 99.0) / 100.0 * 0.6;
             p.duels.insert(id, (target, self.clock + wait + late));

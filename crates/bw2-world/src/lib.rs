@@ -21,6 +21,7 @@ mod tame;
 mod thing;
 pub mod toolbar;
 mod town;
+pub mod walls;
 
 pub use advisor::{Act as AdvisorAct, Advisor, Advisors, Aim};
 use bw2_script::{
@@ -83,6 +84,7 @@ pub struct World {
     things: BTreeMap<u32, Thing>,
     /// Oggetti dell'isola che nessuno script ha ancora cercato.
     pub fixtures: Vec<Fixture>,
+    pub walls: walls::Walls,
     taken: Vec<Placed>,
     /// Icone sopra gli oggetti: numero dell'icona e oggetto.
     icons: BTreeMap<u32, u32>,
@@ -165,6 +167,7 @@ impl World {
             water: f32::MIN,
             things: BTreeMap::new(),
             fixtures: Vec::new(),
+            walls: walls::Walls::default(),
             taken: Vec::new(),
             icons: BTreeMap::new(),
             hand: Hand::default(),
@@ -264,6 +267,7 @@ impl World {
         self.construct(dt);
         self.travel(dt);
         self.drill(dt);
+        self.swing();
         self.move_effects();
         self.detach();
         self.fade.advance(dt);
@@ -1437,6 +1441,16 @@ impl Host for World {
                 self.disband(id);
             }
             "SET_MELEE_PLATOON_START_LEVEL" => self.army.start = s.pop().bits,
+            // Qui il livello è già contato dopo i dieci da mischia.
+            "SET_RANGED_PLATOON_START_LEVEL" => self.army.archers = s.pop().bits.max(10),
+            "IS_GATE_OPEN" => {
+                let id = s.pop().bits;
+                s.push(Value::bool(self.gate_open(id)));
+            }
+            "SET_GATE_OPEN" | "SET_GATE_CLOSE" => {
+                let id = s.pop().bits;
+                self.set_gate(id, n.name == "SET_GATE_OPEN");
+            }
             "SET_PLATOON_RESPONSE_TO_LOCAL_PLATOON_ATTACK" => {
                 let (id, on) = (s.pop().bits, s.pop().bits != 0);
                 let mut all = self.army.platoons.iter_mut();

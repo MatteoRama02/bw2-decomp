@@ -251,11 +251,24 @@ impl World {
         })
     }
 
-    /// Le scorte di una città stanno nel suo Magazzino, se ne ha uno.
+    /// Le scorte di una città stanno nel suo Magazzino. Finché non ne ha uno le tiene al Centro, come
+    /// all'inizio dell'isola 4, e poi ce le porta.
     pub(crate) fn larder(&mut self, id: u32) -> u32 {
         let town = self.things.get(&id).is_some_and(|t| t.kind == thing::TOWN);
         let storage = town.then(|| self.building(STORAGE, id, 1.0)).flatten();
-        storage.unwrap_or(id)
+        let Some(storage) = storage else {
+            return id;
+        };
+        let kept = self
+            .things
+            .get_mut(&id)
+            .map(|t| std::mem::take(&mut t.stock));
+        if let Some(s) = self.things.get_mut(&storage) {
+            for (resource, amount) in kept.into_iter().flatten() {
+                s.store(resource, amount);
+            }
+        }
+        storage
     }
 
     /// Chi gioca coglie il grano da un campo: nasce una manciata da tenere in mano.
@@ -432,7 +445,7 @@ impl World {
 
     pub(crate) fn storage_of(&mut self, town: Option<u32>) -> Option<u32> {
         let town = self.town(town?)?;
-        self.building(STORAGE, town, 1.0)
+        Some(self.larder(town))
     }
 }
 

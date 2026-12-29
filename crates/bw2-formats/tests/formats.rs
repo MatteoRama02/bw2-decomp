@@ -166,3 +166,24 @@ fn villagers_belong_to_the_town_above_them() {
     assert_eq!(people, [(28, false, Some(3)), (22, true, Some(3))]);
     assert_eq!(map.people[0].at, [7.5, 8.0]);
 }
+
+#[test]
+fn map_walls_belong_to_a_town_and_scripts_can_find_the_gate() {
+    use bw2_formats::map::{Map, ABODE};
+    let mut m = Map::parse(
+        "CREATE_WALL_CONTAINER(1, 4)\n\
+        CREATE_WALL_BUILDING(4, 15, \"10,20\", \"NORSE_ABODE_GATEHOUSE\", 0, 16)\n\
+        CREATE_WALL_BUILDING(4, 16, \"36,20\", \"NORSE_ABODE_GATEHOUSE\", 3141, 15)\n\
+        CREATE_WALL_BUILDING(4, 14, \"60,20\", \"NORSE_ABODE_WALLTOWER\", 0, 5247)\n\
+        CREATE_WALL_SEGMENT(4, 16, 14, 1)",
+    );
+    m.build_walls(&Default::default());
+    assert_eq!(m.walls, [vec![[36.0, 20.0], [60.0, 20.0]]]);
+    assert_eq!(m.gates.len(), 1);
+    assert_eq!((m.gates[0].1, m.gates[0].0.leaves.len()), (Some(1), 2));
+    let gate = m.sites.last().expect("la porta");
+    assert_eq!(
+        (gate.kind, gate.building, gate.town, gate.x),
+        (ABODE, Some(33), Some(1), 23.0)
+    );
+}

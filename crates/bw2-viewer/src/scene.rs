@@ -79,6 +79,8 @@ pub struct Scene {
     pub effects: Option<Effects>,
     /// Edifici, alberi e campi che gli script possono cercare.
     pub fixtures: Vec<Fixture>,
+    pub walls: Vec<Vec<[f32; 2]>>,
+    pub gates: Vec<bw2_world::walls::Gate>,
     pub player_town: Option<u32>,
     pub owners: HashMap<u32, u32>,
     pub tribes: HashMap<u32, u32>,
@@ -185,6 +187,8 @@ impl Scene {
             skies: HashMap::new(),
             effects: None,
             fixtures: Vec::new(),
+            walls: Vec::new(),
+            gates: Vec::new(),
             player_town: None,
             owners: HashMap::new(),
             tribes: HashMap::new(),
@@ -380,6 +384,13 @@ impl Scene {
                 .push(instance(o, terrain));
         }
         self.player_town = map.player_town;
+        self.walls.clone_from(&map.walls);
+        let gates = map.gates.iter().map(|(g, town)| {
+            let leaves = g.leaves.iter();
+            let leaves = leaves.map(|o| (o.model.clone(), instance(o, terrain)));
+            bw2_world::walls::Gate::new(g.ends, *town, leaves.collect())
+        });
+        self.gates = gates.collect();
         self.tribes = map.tribes.iter().map(|(&a, &b)| (a, b)).collect();
         self.day = map.day;
         self.owners = map.owners.iter().map(|(&a, &b)| (a, b)).collect();

@@ -263,6 +263,10 @@ impl World {
             self.hand.pressed = Some(Press::Order);
             return true;
         }
+        if over.is_none() && self.leash_in_hand().is_none() && self.press_gate() {
+            self.hand.pressed = Some(Press::Order);
+            return true;
+        }
         let press = match (over, self.pet(), self.leash_in_hand()) {
             (Some(id), Some(pet), held) if id == pet => {
                 let take = held.is_none() && self.creature(pet).is_some_and(|c| c.leashable);

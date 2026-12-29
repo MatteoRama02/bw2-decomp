@@ -37,6 +37,8 @@ pub struct Tower {
     pub z: f32,
     pub civilisation: String,
     pub rotation: f32,
+    /// Tratto di mura a cui appartiene.
+    pub group: u32,
     /// Per le porte, l'altra metà.
     pub partner: Option<u32>,
 }
@@ -56,6 +58,64 @@ fn leaf(civilisation: &str) -> f32 {
         "norse" => 4.69,
         _ => 4.8,
     }
+}
+
+/// Una porta: i due torrioni, il gruppo di mura e le ante.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gate {
+    pub ends: [[f32; 2]; 2],
+    pub group: u32,
+    pub leaves: Vec<Object>,
+}
+
+/// L'anta che parte da un torrione verso l'altro.
+fn leaf_of(id: u32, towers: &BTreeMap<u32, Tower>) -> Option<Object> {
+    let t = towers.get(&id)?;
+    let partner = t.partner?;
+    let p = towers.get(&partner)?;
+    let along = (p.x - t.x).hypot(p.z - t.z) / 2.0 - leaf(&t.civilisation);
+    let mirrored = if id > partner { "_mirrored" } else { "" };
+    let (sin, cos) = t.rotation.sin_cos();
+    Some(Object {
+        model: format!("m_{}gate_tech01{mirrored}", t.civilisation),
+        x: t.x + cos * along,
+        z: t.z + sin * along,
+        rotation: t.rotation,
+        scale: 1.0,
+    })
+}
+
+pub fn gates(towers: &BTreeMap<u32, Tower>) -> Vec<Gate> {
+    let gate = |(&id, t): (&u32, &Tower)| {
+        let partner = t.partner.filter(|p| id < *p)?;
+        let p = towers.get(&partner)?;
+        Some(Gate {
+            ends: [[t.x, t.z], [p.x, p.z]],
+            group: t.group,
+            leaves: [id, partner]
+                .iter()
+                .filter_map(|&i| leaf_of(i, towers))
+                .collect(),
+        })
+    };
+    towers.iter().filter_map(gate).collect()
+}
+
+/// I tracciati delle mura; senza tracciato si va dritti da torre a torre.
+pub fn lines(
+    towers: &BTreeMap<u32, Tower>,
+    segments: &[Segment],
+    paths: &Paths,
+) -> Vec<Vec<[f32; 2]>> {
+    let line = |s: &Segment| {
+        let (a, b) = (towers.get(&s.from)?, towers.get(&s.to)?);
+        let path = paths.get(&format!("Wall{}_{}_{}", s.group, s.from, s.to));
+        Some(
+            path.cloned()
+                .unwrap_or_else(|| vec![[a.x, a.z], [b.x, b.z]]),
+        )
+    };
+    segments.iter().filter_map(line).collect()
 }
 
 /// Torri e porte. Le due metà di una porta si guardano lungo l'asse x e le ante si toccano al centro.
@@ -81,10 +141,7 @@ pub fn towers(towers: &BTreeMap<u32, Tower>) -> Vec<Object> {
         // Una metà è girata di 180 gradi: la versione specchiata le riporta la stessa facciata.
         let mirrored = if *id > partner { "_mirrored" } else { "" };
         add(format!("m_{civ}gatehouse_tech01{mirrored}"), 0.0);
-        if let Some(p) = towers.get(&partner) {
-            let half = (p.x - t.x).hypot(p.z - t.z) / 2.0;
-            add(format!("m_{civ}gate_tech01{mirrored}"), half - leaf(civ));
-        }
+        out.extend(leaf_of(*id, towers));
     }
     out
 }
@@ -142,6 +199,7 @@ mod tests {
             z: 0.0,
             civilisation: "greek".into(),
             rotation,
+            group: 0,
             partner,
         }
     }
@@ -174,6 +232,9 @@ mod tests {
         ]);
         let o = towers(&t);
         assert_eq!(o.len(), 4);
+        let g = gates(&t);
+        assert_eq!((g.len(), g[0].ends), (1, [[0.0, 0.0], [26.0, 0.0]]));
+        assert_eq!(g[0].leaves, [o[1].clone(), o[3].clone()]);
         assert!((o[1].x + 4.8 - 13.0).abs() < 1e-3 && (o[3].x - 4.8 - 13.0).abs() < 1e-3);
     }
 

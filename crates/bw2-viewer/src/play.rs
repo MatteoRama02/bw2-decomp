@@ -127,6 +127,8 @@ impl Show {
         world.sounds.lengths = library.lengths();
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
+        world.walls.lines.clone_from(&scene.walls);
+        world.walls.gates.clone_from(&scene.gates);
         world.player_town = scene.player_town;
         world.owners.clone_from(&scene.owners);
         world.tribes.clone_from(&scene.tribes);
@@ -473,6 +475,13 @@ impl Show {
             holder: None,
             fading: None,
         };
+        // Il modello della freccia punta verso l'alto, gli altri guardano verso -z. A grandezza
+        // naturale dall'alto non si vedrebbe.
+        all.extend(world.arrows().map(|(at, [x, y, z])| Figure {
+            tilt: glam::Quat::from_rotation_x(y.atan2(x.hypot(z)) - std::f32::consts::FRAC_PI_2),
+            facing: [x, z],
+            ..extra(("m_genericarrow".into(), at), 0.0, 3.0)
+        }));
         // La pianta che si può prendere, in miniatura sul Centro città: gira su se stessa.
         let turn = world.motion() * 0.8;
         all.extend(world.blueprint().map(|plan| extra(plan, turn, 0.35)));

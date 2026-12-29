@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 89,2%, funzioni riscritte 21,6%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 89,5%, funzioni riscritte 22,0%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,8 +15,8 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 240 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
-| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Gli eserciti combattono in mischia; mancano frecce visibili, macchine d'assedio e mura |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 244 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Gli eserciti combattono con spade e archi e si fermano davanti alle mura; mancano le macchine d'assedio |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
 | Terreni `.ter`: quote, livelli di colore, livello del mare | Funziona |
@@ -258,7 +258,7 @@ Il tutorial sull'ora è facoltativo.
 
 Sull'isola 4 (`Land4.ter`, `Land4.chl`) i Norreni hanno un esercito: si allenano, pattugliano e, quando altri villaggi si uniscono a noi, conquistano quelli vicini e poi attaccano. Si vince prendendo la loro capitale; due clic sulla pergamena d'oro portano all'isola 6. Per attaccare un plotone si clicca la sua zona con la propria bandiera in mano.
 
-Attacco, difesa, salute, portata, avvistamento e vittime per salire di livello vengono da `GameBalanceArmy.txt`. Le colonne non hanno nome: sono riconosciute dai valori. Ritmo dei colpi e danni sono scelti a occhio. I soldati camminano in linea retta e attraversano mura e porte; gli arcieri nemici colpiscono da lontano ma le frecce non si vedono; chi gioca recluta solo soldati da mischia; la sua città principale per ora non si può perdere.
+Attacco, difesa, salute, portata, avvistamento e vittime per salire di livello vengono da `GameBalanceArmy.txt`. Le colonne non hanno nome: sono riconosciute dai valori. Ritmo dei colpi e danni sono scelti a occhio. I plotoni girano attorno alle mura e passano dalle porte. Le aprono e le chiudono gli script, come nell'originale: i Norreni le chiudono quando un nostro plotone si avvicina. Una porta chiusa si può sfondare: 40 uomini ci mettono circa 15 secondi, una durata scelta a occhio. Un clic apre o chiude le proprie. Abitanti e creatura attraversano ancora i muri. L'Armeria degli arcieri si compra fra i Tributi; le frecce scavalcano le mura e sono disegnate più grandi del vero. la sua città principale per ora non si può perdere.
 
 Per provare senza rifare le isole precedenti si può schierare un plotone fra gli script di partenza: `#plotone=TIPO/X/Z/UOMINI`, con i tipi numerati come negli script (60 Greci, 80 Norreni, 100 scheletri, 101 predoni; +10 per gli arcieri).
 

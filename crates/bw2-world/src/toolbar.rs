@@ -68,7 +68,9 @@ pub struct Toolbar {
 impl Default for Toolbar {
     fn default() -> Self {
         Self {
-            present: false,
+            // Le isole 1 e 2 la tolgono appena cominciano, quelle dalla 6 in poi non la
+            // nominano: di suo c'è.
+            present: true,
             open: false,
             free: true,
             tab: BUILD,
@@ -219,7 +221,8 @@ impl World {
         let people = || mine().filter(|t| t.is_person() && !t.is_dead());
         let stock = |r| {
             mine()
-                .map(|t| t.building.map_or(0.0, |_| t.stored(r)))
+                .filter(|t| t.building.is_some() || t.kind == crate::thing::TOWN)
+                .map(|t| t.stored(r))
                 .sum::<f32>()
         };
         let wild = self.fixtures.iter().filter(|f| f.town == town);

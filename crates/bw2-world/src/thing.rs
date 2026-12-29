@@ -39,6 +39,8 @@ pub(crate) const FLAG: u32 = 65;
 pub(crate) const BANNER: u32 = 58;
 /// Tipo assegnato qui ai plotoni: quello del gioco non è noto.
 pub(crate) const PLATOON: u32 = u32::MAX - 2;
+/// Anta di una porta.
+pub(crate) const LEAF: u32 = u32::MAX - 3;
 /// Proprietà di quasi tutto: il giocatore a cui appartiene.
 pub(crate) const OWNER: u32 = 22;
 /// Secondi che un albero tagliato impiega a cadere.

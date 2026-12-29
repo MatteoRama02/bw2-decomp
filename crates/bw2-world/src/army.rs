@@ -8,6 +8,7 @@ use crate::{
     thing,
     town::flat,
     town::ORE,
+    walls::Leg,
     Act, Thing, Vec3, World,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -19,12 +20,14 @@ const FEWEST: usize = 5;
 pub(crate) const ORE_EACH: f32 = 25.0;
 /// Tipo dell'Armeria fra gli edifici.
 const ARMOURY: u32 = 15;
+const ARCHERY: u32 = 16;
 /// Dove sta la bandiera nel modello dell'Armeria: in cima alla torre.
 const ROOF: Vec3 = [-3.6, 8.0, -0.2];
 const DOOR: Vec3 = [2.5, 0.0, 8.5];
 /// Quanto è alta la bandiera sopra il plotone.
 const ALOFT: f32 = 2.5;
 const BANNER: &str = "m_bannergreekmelee";
+const BOWS: &str = "m_bannergreekranged";
 /// Passo di marcia, in unità al turno.
 pub(crate) const MARCH: f32 = 0.2;
 /// Distanza fra un uomo e l'altro, e uomini per fila.
@@ -83,6 +86,8 @@ pub(crate) struct Platoon {
     pub ahead: [f32; 2],
     /// Ultimo ordine per cui si è già in marcia.
     pub marching: Option<Order>,
+    /// Tappe per girare attorno alle mura.
+    pub legs: VecDeque<Leg>,
     /// Nemici uccisi.
     pub kills: u32,
     /// Plotone con cui sta combattendo.
@@ -116,6 +121,10 @@ pub(crate) struct Army {
     pub fallen: Vec<(u32, f32)>,
     /// Livello dei nuovi plotoni di chi gioca.
     pub start: u32,
+    /// Lo stesso per gli arcieri, contando prima i dieci livelli da mischia.
+    pub archers: u32,
+    /// Frecce in volo: da dove, verso dove e da quanti secondi.
+    pub arrows: Vec<(Vec3, Vec3, f32)>,
     /// Città che gli script non lasciano conquistare con la forza.
     pub shielded: HashSet<u32>,
 }
@@ -251,6 +260,10 @@ impl World {
         let (Some(town), here, door) = (a.town, a.position, a.place(DOOR)) else {
             return;
         };
+        let rank_of = match a.building {
+            Some(ARCHERY) => self.army.archers.max(10),
+            _ => self.army.start,
+        };
         let door = self.on_ground(door);
         let mut men: Vec<(f32, u32)> = self
             .recruits(town)
@@ -282,7 +295,7 @@ impl World {
             let to = rank(door, [1.0, 0.0], i, 1);
             self.send(m, self.on_ground([to[0], to[1], door[2]]));
         }
-        let kind = self.kind_in(town, self.army.start);
+        let kind = self.kind_in(town, rank_of);
         let unarmed = men.iter().copied().collect();
         self.muster(id, Some(town), kind, men, unarmed, door);
         self.enqueue(id, Some(Order::Go(at)));
@@ -343,7 +356,7 @@ impl World {
             if p.foe.is_some() {
                 continue;
             }
-            if let Some((town, men)) = self.obey(p) {
+            if let Some((town, men)) = self.obey(p, dt) {
                 let side = self.flock_side(p);
                 let entry = taken.entry(town).or_insert((0.0, side));
                 if entry.1 == side {
@@ -370,7 +383,8 @@ impl World {
 
     /// Ogni Armeria finita di chi gioca ha la sua bandiera.
     fn keep_roofs(&mut self) {
-        let ready = |t: &Thing| t.building == Some(ARMOURY) && !t.carried && !t.is_site();
+        let ready =
+            |t: &Thing| matches!(t.building, Some(ARMOURY | ARCHERY)) && !t.carried && !t.is_site();
         let armouries = self.things.iter();
         let armouries: Vec<(u32, u32, Vec3)> = armouries
             .filter(|(_, t)| ready(t) && self.ours(t.town))
@@ -385,7 +399,8 @@ impl World {
         }
         for (id, town, at) in armouries {
             if !self.army.roofs.contains_key(&id) {
-                let flag = self.raise_flag(at, Some(town), BANNER);
+                let bows = self.things[&id].building == Some(ARCHERY);
+                let flag = self.raise_flag(at, Some(town), if bows { BOWS } else { BANNER });
                 self.army.roofs.insert(id, flag);
             }
         }
@@ -441,7 +456,7 @@ impl World {
     }
 
     /// Esegue il primo ordine; se sta conquistando una città dice quale e con quanti uomini.
-    fn obey(&mut self, p: &mut Platoon) -> Option<(u32, usize)> {
+    fn obey(&mut self, p: &mut Platoon, dt: f32) -> Option<(u32, usize)> {
         // Chi insegue corregge la strada, e smette quando il nemico non c'è più.
         if let Some(Order::Fight(foe, at)) = p.orders.front_mut() {
             match self.things.get(foe).map(|t| t.position) {
@@ -459,22 +474,39 @@ impl World {
         let men: Vec<u32> = p.men.iter().filter(armed).copied().collect();
         if p.marching.as_ref() != Some(&order) {
             let here = self.position(p.id);
+            // Finché si reclutano uomini si aspetta davanti all'Armeria.
+            p.legs = if p.unarmed.is_empty() {
+                self.way(here, goal, self.flock_side(p)).into()
+            } else {
+                VecDeque::new()
+            };
+            let last = p.legs.iter().rev().find_map(|l| match l {
+                Leg::To(at) => Some(*at),
+                Leg::Break(_) => None,
+            });
+            let here = last.unwrap_or(here);
             let far = flat(here, goal);
             // Se è già arrivato resta voltato dalla parte di prima.
             if far > 1.0 {
                 p.ahead = [(goal[0] - here[0]) / far, (goal[2] - here[2]) / far];
             }
-            let ahead = p.ahead;
             // Una città si assedia da davanti, non da dentro il suo Centro.
             let short = match order {
                 Order::Go(_) | Order::Fight(..) => 0.0,
                 Order::Take(..) => BEFORE,
             };
+            let ahead = p.ahead;
             let goal = [
                 goal[0] - ahead[0] * short,
                 goal[1],
                 goal[2] - ahead[1] * short,
             ];
+            if !p.legs.is_empty() {
+                p.legs.push_back(Leg::To(self.on_ground(goal)));
+                p.marching = Some(order);
+                p.legs.push_front(Leg::To(self.position(p.id)));
+                return None;
+            }
             for (i, &id) in men.iter().enumerate() {
                 let to = self.on_ground(rank(goal, ahead, i, p.men.len()));
                 // Durante il reclutamento chi è già in fila non riparte ogni volta.
@@ -491,6 +523,9 @@ impl World {
             return None;
         }
         let moving = men.iter().any(|id| self.things[id].walk.is_some());
+        if self.stride(p, &men, moving, dt) {
+            return None;
+        }
         match order {
             Order::Go(_) | Order::Fight(..) if !moving => {
                 p.orders.pop_front();
@@ -519,6 +554,32 @@ impl World {
                 (open && near > 0).then_some((town, near))
             }
         }
+    }
+
+    /// Segue le tappe attorno alle mura; falso quando resta solo l'arrivo.
+    fn stride(&mut self, p: &mut Platoon, men: &[u32], moving: bool, dt: f32) -> bool {
+        const THERE: f32 = 3.0;
+        let done = match p.legs.front() {
+            None => return false,
+            Some(Leg::To(at)) => !moving || flat(self.position(p.id), *at) < THERE,
+            Some(Leg::Break(gate)) => self.batter(*gate, men, self.flock_side(p), dt),
+        };
+        if done {
+            p.legs.pop_front();
+            if let Some(Leg::To(to)) = p.legs.front().cloned() {
+                let here = self.position(p.id);
+                let far = flat(here, to);
+                if far > 1.0 {
+                    p.ahead = [(to[0] - here[0]) / far, (to[2] - here[2]) / far];
+                }
+                for (i, &id) in men.iter().enumerate() {
+                    self.send(id, self.on_ground(rank(to, p.ahead, i, men.len())));
+                }
+            }
+        }
+        p.legs.len() > 1
+            || (p.legs.len() == 1 && done)
+            || matches!(p.legs.front(), Some(Leg::Break(_)))
     }
 
     /// Una città passa a un altro giocatore, con tutti i suoi abitanti; i suoi soldati lasciano

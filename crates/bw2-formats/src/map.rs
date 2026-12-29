@@ -79,6 +79,11 @@ pub struct Map {
     pub tribes: BTreeMap<u32, u32>,
     /// Minuti del giorno e della notte.
     pub day: Option<[f32; 2]>,
+    /// Tracciati delle mura, e porte con la città a cui appartengono.
+    pub walls: Vec<Vec<[f32; 2]>>,
+    pub gates: Vec<(walls::Gate, Option<u32>)>,
+    /// Città di ogni gruppo di mura.
+    wards: BTreeMap<u32, u32>,
     towers: BTreeMap<u32, Tower>,
     segments: Vec<Segment>,
 }
@@ -141,6 +146,7 @@ impl Map {
                 z: place.z,
                 civilisation: civilisation.to_lowercase(),
                 rotation: place.rotation,
+                group: id(a, 0)?,
                 partner: if kind == "GATEHOUSE" {
                     Some(id(a, 5)?)
                 } else {
@@ -186,6 +192,21 @@ impl Map {
 
     /// Aggiunge torri, porte e mura; i tracciati stanno nel file `.wal`.
     pub fn build_walls(&mut self, paths: &Paths) {
+        self.walls = walls::lines(&self.towers, &self.segments, paths);
+        for gate in walls::gates(&self.towers) {
+            let town = self.wards.get(&gate.group).copied();
+            let [a, b] = gate.ends;
+            self.sites.push(Site {
+                kind: ABODE,
+                built: 1.0,
+                x: (a[0] + b[0]) / 2.0,
+                z: (a[1] + b[1]) / 2.0,
+                town,
+                building: building("GREEK_ABODE_GATEHOUSE"),
+                objects: Vec::new(),
+            });
+            self.gates.push((gate, town));
+        }
         self.objects.extend(walls::towers(&self.towers));
         self.objects
             .extend(walls::pieces(&self.towers, &self.segments, paths));
@@ -315,6 +336,11 @@ impl Map {
                 | "CREATE_EMBELLISHMENT"
                 | "CREATE_EPIC_WONDER" => {
                     map.add_named(&a, 1, 2, thousandths(&a, 3), thousandths(&a, 4));
+                }
+                "CREATE_WALL_CONTAINER" => {
+                    if let (Some(town), Some(group)) = (id(&a, 0), id(&a, 1)) {
+                        map.wards.insert(group, town);
+                    }
                 }
                 "CREATE_WALL_BUILDING" => map.add_tower(&a),
                 "CREATE_WALL_SEGMENT" if number(&a, 3).is_none_or(|built| built >= 1.0) => {

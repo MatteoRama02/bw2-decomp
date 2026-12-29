@@ -451,6 +451,7 @@ mod tests {
     #[test]
     fn every_button_can_be_reached_and_the_island_stays_free() {
         let mut w = world();
+        w.show_toolbar(false);
         assert!(
             !press(&mut w, Button::Opener),
             "gli script l'hanno nascosta"

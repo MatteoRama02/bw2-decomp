@@ -2072,3 +2072,177 @@ fn scripts_stage_own_and_delete_platoons() {
     seconds(&mut w, 1.0);
     assert!(!is(&mut w, "GAME_PLATOON_FIGHTING", &[one]));
 }
+
+/// Un muro lungo l'asse z a metà strada, con una porta in mezzo che appartiene alla città 7.
+fn fortress() -> (World, Value, Value) {
+    let (mut w, mine, _) = neighbours();
+    w.owners.insert(7, 1);
+    w.walls.lines = vec![
+        vec![[60.0, -200.0], [60.0, 187.0]],
+        vec![[60.0, 213.0], [60.0, 900.0]],
+    ];
+    let leaf = |z: f32| {
+        (
+            "m_norsegate_tech01".to_owned(),
+            [60.0, 0.0, z, 1.0, 0.0, 1.0],
+        )
+    };
+    let ends = [[60.0, 187.0], [60.0, 213.0]];
+    let gate = bw2_world::walls::Gate::new(ends, Some(7), vec![leaf(195.0), leaf(205.0)]);
+    w.walls.gates = vec![gate];
+    let ours = troop(&mut w, 60, 30.0, 10.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    // Un oggetto che sta alla porta, come quello trovato dagli script.
+    let mut at = [2, 33].map(Value::int).to_vec();
+    at.extend([60.0, 0.0, 200.0].map(Value::float));
+    let gatehouse = named(&mut w, "CREATE", &at).pop();
+    (w, ours, gatehouse)
+}
+
+fn march(w: &mut World, platoon: Value, [x, z]: [f32; 2]) {
+    let order = [
+        Value::int(1),
+        Value::float(x),
+        Value::float(0.0),
+        Value::float(z),
+        platoon,
+    ];
+    named(w, "ADD_POSITION_TO_FRONT_OF_PLATOON_QUEUE", &order);
+}
+
+#[test]
+fn soldiers_use_an_open_gate_instead_of_crossing_walls() {
+    let (mut w, ours, gate) = fortress();
+    named(&mut w, "SET_GATE_OPEN", &[gate]);
+    assert!(is(&mut w, "IS_GATE_OPEN", &[gate]));
+    seconds(&mut w, 1.0);
+    let leaves = |w: &World| {
+        let all = w.things().values();
+        let all = all.filter(|t| t.mesh.as_deref() == Some("m_norsegate_tech01"));
+        all.map(|t| t.facing).collect::<Vec<_>>()
+    };
+    assert_eq!(leaves(&w).len(), 2, "le ante si sono mosse");
+    // La strada dritta passerebbe dal muro, lontano dalla porta.
+    march(&mut w, ours, [90.0, 260.0]);
+    let mut crossed = None;
+    for _ in 0..200 {
+        let before = w.things()[&ours.bits].position;
+        seconds(&mut w, 1.0);
+        let now = w.things()[&ours.bits].position;
+        if before[0] < 60.0 && now[0] >= 60.0 {
+            crossed = Some(now[2]);
+        }
+    }
+    let z = crossed.expect("il plotone passa dall'altra parte");
+    assert!((z - 200.0).abs() < 5.0, "passa a {z}");
+    let end = w.things()[&ours.bits].position;
+    assert!((end[0] - 90.0).hypot(end[2] - 260.0) < 5.0, "{end:?}");
+}
+
+#[test]
+fn soldiers_break_a_closed_gate_and_owners_walk_through() {
+    let (mut w, ours, gate) = fortress();
+    march(&mut w, ours, [90.0, 200.0]);
+    seconds(&mut w, 40.0);
+    let at = w.things()[&ours.bits].position;
+    assert!(at[0] < 58.0, "fermi davanti alla porta: {at:?}");
+    assert!(!is(&mut w, "IS_GATE_OPEN", &[gate]));
+    seconds(&mut w, 120.0);
+    let at = w.things()[&ours.bits].position;
+    assert!(at[0] > 85.0, "{at:?}");
+    named(&mut w, "SET_GATE_CLOSE", &[gate]);
+    assert!(
+        is(&mut w, "IS_GATE_OPEN", &[gate]),
+        "una porta sfondata non si chiude"
+    );
+    // Chi possiede la porta passa subito.
+    let (mut w, ours, gate) = fortress();
+    named(
+        &mut w,
+        "OBJECT_DELETE",
+        &[ours, Value::int(0), Value::float(0.0)],
+    );
+    let guard = troop(&mut w, 80, 120.0, 5.0);
+    march(&mut w, guard, [100.0, 300.0]);
+    seconds(&mut w, 60.0);
+    march(&mut w, guard, [20.0, 330.0]);
+    seconds(&mut w, 150.0);
+    let at = w.things()[&guard.bits].position;
+    assert!(
+        at[0] < 40.0 && !is(&mut w, "IS_GATE_OPEN", &[gate]),
+        "{at:?}"
+    );
+}
+
+#[test]
+fn swords_do_not_reach_through_walls_but_arrows_do() {
+    let (mut w, ours, _) = fortress();
+    let hidden = troop(&mut w, 101, 68.0, 5.0);
+    march(&mut w, ours, [50.0, 120.0]);
+    march(&mut w, hidden, [70.0, 120.0]);
+    seconds(&mut w, 60.0);
+    assert!(!is(&mut w, "GAME_PLATOON_FIGHTING", &[ours]));
+    let bow = bw2_world::battle::Soldier {
+        attack: 0.5,
+        defence: 0.1,
+        health: 40.0,
+        range: 70.0,
+        sight: 80.0,
+        next: 10.0,
+    };
+    w.soldiers = vec![bow; 120];
+    seconds(&mut w, 10.0);
+    assert!(is(&mut w, "GAME_PLATOON_FIGHTING", &[ours]));
+    assert!(w.arrows().count() > 0);
+}
+
+#[test]
+fn a_town_without_a_store_builds_with_its_own_stock() {
+    let mut w = world();
+    let mut centre = fixture(9, 0.0, 1.0);
+    centre.town = Some(3);
+    w.fixtures = vec![centre];
+    w.player_town = Some(3);
+    let menu = [1, 2, 1].map(Value::int);
+    named(&mut w, "SET_BUILD_MENU_OVERRIDE", &menu);
+    let town = named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(3.0)]).pop();
+    let add = [Value::int(1), Value::float(400.0), town];
+    named(&mut w, "ADD_RESOURCE", &add);
+    let p = villager(&mut w, 1.0);
+    named(&mut w, "FLOCK_ATTACH", &[p, town, Value::int(0)]);
+    named(&mut w, "RELEASE_FROM_SCRIPT", &[p]);
+    plan(&mut w, 0.0, 30.0);
+    w.start_building();
+    seconds(&mut w, 1200.0);
+    assert_eq!(houses(&mut w, town, 1.0), 1.0);
+    assert!((stored(&mut w, 1, town) - 80.0).abs() < 1.0);
+    // Il primo Magazzino si prende ciò che è rimasto.
+    let pit = integers(&mut w, CREATE, &[2, 7], &[50.0, 0.0, 0.0]).pop();
+    w.found(pit.bits, 7, 3);
+    assert!((stored(&mut w, 1, town) - 80.0).abs() < 1.0);
+    assert!((stored(&mut w, 1, pit) - 80.0).abs() < 1.0);
+}
+
+#[test]
+fn a_ranged_armoury_recruits_archers() {
+    let (mut w, mine, pit) = capital(0.0);
+    let armoury = integers(&mut w, CREATE, &[2, 16], &[40.0, 0.0, 0.0]).pop();
+    w.found(armoury.bits, 16, 3);
+    seconds(&mut w, 0.2);
+    let roof = banner_near(&mut w, 40.0, 0.0);
+    let mesh = w.things()[&roof.bits].mesh.clone();
+    assert_eq!(mesh.as_deref(), Some("m_bannergreekranged"));
+    for i in 0..10 {
+        w.settle(22 + i % 2, false, [20.0 + i as f32, 12.0], Some(3));
+    }
+    let ore = [Value::int(2), Value::float(600.0), pit];
+    named(&mut w, "ADD_RESOURCE", &ore);
+    click(&mut w, Some(roof.bits), 40.0, 0.0);
+    click(&mut w, None, 60.0, 20.0);
+    seconds(&mut w, 120.0);
+    let ask = [Value::int(1), mine, Value::int(0)];
+    let men = named(&mut w, "GET_PLATOON_OF_TYPE_IN_TOWN", &ask).pop();
+    assert_ne!(men.bits, 0);
+    let bows = |t: &&bw2_world::Thing| t.tool.is_some_and(|a| a.contains("bow"));
+    assert_eq!(w.things().values().filter(bows).count(), 10);
+}

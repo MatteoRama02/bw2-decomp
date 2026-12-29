@@ -574,7 +574,7 @@ impl World {
     }
 
     /// Un soldato cade.
-    fn fell(&mut self, id: u32) {
+    pub(crate) fn fell(&mut self, id: u32) {
         self.army.fallen.push((id, self.clock));
         if let Some(t) = self.things.get_mut(&id) {
             t.platoon = None;

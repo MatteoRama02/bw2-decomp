@@ -111,6 +111,7 @@ fn model(kind: u32) -> Option<&'static str> {
         13 => "m_creaturepen",
         15 => "m_greekbarracks_melee",
         16 => "m_greekbarracks_archer",
+        17 => "m_greek_catapultworkshop",
         19 => "m_greekuniversity",
         20 => "m_greekprison",
         21 => "m_greeksmelter",

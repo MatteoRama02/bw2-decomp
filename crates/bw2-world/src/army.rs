@@ -5,6 +5,7 @@
 use crate::{
     battle::{ENEMY, HEED},
     building::Shake,
+    siege::WORKSHOP,
     thing,
     town::flat,
     town::ORE,
@@ -185,7 +186,7 @@ impl World {
             let mut all = self.army.platoons.iter();
             match all.find(|p| p.flag == id) {
                 Some(p) => self.flock_side(p) == PLAYER,
-                None => self.armoury_of(id).is_some(),
+                None => self.armoury_of(id).is_some() || self.engine_of(id).is_some(),
             }
         });
         if flag {
@@ -202,7 +203,15 @@ impl World {
         };
         let at = self.hand.position;
         self.army.dropped += 1;
+        if let Some(engine) = self.engine_of(flag) {
+            self.point_engine(engine, at);
+            return;
+        }
         if let Some(armoury) = self.armoury_of(flag) {
+            if self.things.get(&armoury).and_then(|t| t.building) == Some(WORKSHOP) {
+                self.buy_engine(armoury, at);
+                return;
+            }
             self.recruit(armoury, at);
             return;
         }
@@ -385,8 +394,9 @@ impl World {
 
     /// Ogni Armeria finita di chi gioca ha la sua bandiera.
     fn keep_roofs(&mut self) {
-        let ready =
-            |t: &Thing| matches!(t.building, Some(ARMOURY | ARCHERY)) && !t.carried && !t.is_site();
+        let ready = |t: &Thing| {
+            matches!(t.building, Some(ARMOURY | ARCHERY | WORKSHOP)) && !t.carried && !t.is_site()
+        };
         let armouries = self.things.iter();
         let armouries: Vec<(u32, u32, Vec3)> = armouries
             .filter(|(_, t)| ready(t) && self.ours(t.town))
@@ -401,8 +411,13 @@ impl World {
         }
         for (id, town, at) in armouries {
             if !self.army.roofs.contains_key(&id) {
-                let bows = self.things[&id].building == Some(ARCHERY);
-                let flag = self.raise_flag(at, Some(town), if bows { BOWS } else { BANNER });
+                let mesh = match self.things[&id].building {
+                    Some(ARCHERY) => BOWS,
+                    // I Greci non hanno una bandiera per le catapulte.
+                    Some(WORKSHOP) => "m_bannergeneric",
+                    _ => BANNER,
+                };
+                let flag = self.raise_flag(at, Some(town), mesh);
                 self.army.roofs.insert(id, flag);
             }
         }

@@ -66,6 +66,15 @@ pub fn soldiers(text: &str) -> Vec<[f32; 7]> {
         .collect()
 }
 
+/// Portata, secondi di carica e dispersione delle catapulte, livello per livello.
+pub fn catapults(text: &str) -> Vec<[f32; 3]> {
+    let known = rows(text).into_iter();
+    known
+        .filter(|(n, _)| n.starts_with("CATAPULT_LEVEL_"))
+        .map(|(_, v)| [4, 7, 8].map(|c: usize| v.get(c).copied().unwrap_or(1.0)))
+        .collect()
+}
+
 /// Prezzo, stato iniziale e gruppo di ogni voce di `GameBalanceArtefact.txt`.
 pub fn artefacts(text: &str) -> Vec<[f32; 3]> {
     let known = rows(text)

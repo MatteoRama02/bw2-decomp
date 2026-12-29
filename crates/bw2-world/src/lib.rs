@@ -14,6 +14,7 @@ mod fixture;
 mod hand;
 mod migration;
 mod objectives;
+pub mod siege;
 pub mod sky;
 mod sound;
 mod steer;
@@ -41,7 +42,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub use steer::{Freedom, Motion, Steering, Take, ACT, MOVE, TURN};
 pub use tame::{Baggage, Tether};
 use thing::Act;
-pub use thing::{ClipInfo, Effect, Thing};
+pub use thing::{ClipInfo, Effect, Thing, ENGINE};
 
 /// Quanto si sposta l'inquadratura per ogni unità di forza, rispetto alla distanza.
 const SHAKE: f32 = 0.001;
@@ -102,6 +103,9 @@ pub struct World {
     pub toolbar: toolbar::Toolbar,
     migrations: migration::Migrations,
     army: army::Army,
+    siege: siege::Siege,
+    /// Catapulte, per livello.
+    pub catapults: Vec<siege::Catapult>,
     /// Giocatore a cui appartiene ogni città; quelle neutrali non ci sono.
     pub owners: HashMap<u32, u32>,
     /// Popolo di ogni città.
@@ -185,6 +189,8 @@ impl World {
             toolbar: Default::default(),
             migrations: Default::default(),
             army: Default::default(),
+            siege: Default::default(),
+            catapults: Vec::new(),
             owners: HashMap::new(),
             tribes: HashMap::new(),
             soldiers: Vec::new(),
@@ -276,6 +282,7 @@ impl World {
         self.construct(dt);
         self.travel(dt);
         self.drill(dt);
+        self.besiege(dt);
         self.swing();
         self.move_effects();
         self.detach();
@@ -759,7 +766,11 @@ impl Host for World {
                 s.push(flock);
             }
             "ID_SIZE" => {
-                let size = self.population(s.pop().bits);
+                let who = s.pop().bits;
+                let size = self.population(who);
+                let size = size
+                    .or(self.is_engine(who).then_some(1))
+                    .or(self.platoon(who).map(|p| p.men.len()));
                 if size.is_none() {
                     *self.missing.entry(id).or_default() += 1;
                 }
@@ -1553,12 +1564,15 @@ impl Host for World {
                 s.push(Value::float(men as f32));
             }
             "GET_SIZE_OF_PLATOON_ACTION_QUEUE" => {
-                let orders = self.orders_of(s.pop().bits);
+                let who = s.pop().bits;
+                // Gli script tengono plotoni e catapulte nelle stesse liste.
+                let orders = self.tasks_of(who).unwrap_or(self.orders_of(who));
                 s.push(Value::float(orders as f32));
             }
             "CLEAR_PLATOON_ACTIONS" => {
                 let id = s.pop().bits;
                 self.enqueue(id, None);
+                self.aim(id, 0, None);
             }
             "ADD_POSITION_TO_PLATOON_QUEUE" => {
                 // Il primo valore è l'azione: con una posizione è sempre andarci.
@@ -1788,6 +1802,98 @@ impl Host for World {
                     bits: town.unwrap_or(0),
                     kind: OBJECT,
                 });
+            }
+            "CREATE_SIEGE_WEAPON" => {
+                let (at, town, level) = (s.pop_vector(), s.pop().bits, s.pop().bits);
+                let town = self.number(town);
+                let engine = self.create_engine(level, town, at);
+                s.push(engine);
+            }
+            "TOWN_RECRUIT_SIEGEWEAPON" => {
+                let (town, level) = (self.number(s.pop().bits), s.pop().bits);
+                let engine = town.and_then(|n| self.draft_engine(level, n));
+                s.push(engine.unwrap_or(Value {
+                    bits: 0,
+                    kind: OBJECT,
+                }));
+            }
+            "SET_SIEGE_WEAPON_START_LEVEL" => self.siege.start = s.pop().bits,
+            "ADD_POSITION_TO_SIEGE_WEAPON_QUEUE" => {
+                let (engine, at, action) = (s.pop().bits, s.pop_vector(), s.pop().bits);
+                self.aim(engine, action, Some(Self::task_at(action, at)));
+            }
+            "ADD_OBJECT_TO_SIEGE_WEAPON_QUEUE" => {
+                let (engine, target, action) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                self.aim(engine, action, Some(siege::Task::Raze(target)));
+            }
+            "CLEAR_SIEGE_WEAPON_ACTIONS" => {
+                let engine = s.pop().bits;
+                self.aim(engine, 0, None);
+            }
+            "ENABLE_DISABLE_SIEGE_WEAPON_AUTO_ATTACK" => {
+                let (engine, on) = (s.pop().bits, s.pop().bits != 0);
+                self.engine_auto(engine, on);
+            }
+            "GET_SIEGE_WEAPON_OF_PLAYER_NEAR_POSITION_IN_RADIUS" => {
+                let (reach, at) = (number(s), s.pop_vector());
+                let near = self.engine_near(number(s) as u32, at, reach);
+                s.push(Value {
+                    bits: near.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "MOST_EXPERIENCED_SIEGE_WEAPON_PLAYER" => {
+                let best = self.best_engine(number(s) as u32);
+                s.push(Value {
+                    bits: best.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "SIEGE_WEAPON_CURRENT_ACTION_IS_OBJECT" => {
+                let (target, action, engine) = (s.pop().bits, s.pop().bits, s.pop().bits);
+                s.push(Value::bool(self.engine_acts(engine, action, Ok(target))));
+            }
+            "SIEGE_WEAPON_CURRENT_ACTION_IS_POS" => {
+                let (at, action, engine) = (s.pop_vector(), s.pop().bits, s.pop().bits);
+                s.push(Value::bool(self.engine_acts(engine, action, Err(at))));
+            }
+            "GET_NEARBY_WALL_SEGMENT" => {
+                let (reach, at) = (number(s), s.pop_vector());
+                s.push(Value {
+                    bits: self.wall_at(at, reach).unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "OBJECT_CAN_NAV_TO_POS" | "OBJECT_CAN_NAV_TO_OBJECT" => {
+                let to = match n.name {
+                    "OBJECT_CAN_NAV_TO_POS" => s.pop_vector(),
+                    _ => self.position(s.pop().bits),
+                };
+                let who = s.pop().bits;
+                let side = self.owner(who).unwrap_or(0.0) as u32;
+                let can =
+                    self.things.contains_key(&who) && self.reachable(self.position(who), to, side);
+                s.push(Value::bool(can));
+            }
+            "MERGE_PLATOON_INTO_PLATOON" => {
+                let (into, from) = (s.pop().bits, s.pop().bits);
+                self.merge(from, into);
+            }
+            "GET_SOLDIERS_IN_TOWN" => {
+                let town = self.number(s.pop().bits);
+                let all = self.army.platoons.iter();
+                let ours = all.filter(|p| town.is_some() && p.town == town);
+                let men: usize = ours.map(|p| p.men.len()).sum();
+                s.push(Value::float(men as f32));
+            }
+            "IS_FIGHTING" => {
+                // Una creatura per ora non combatte mai.
+                let who = s.pop().bits;
+                if self.things.get(&who).is_some_and(|t| t.creature.is_some()) {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                let platoon = self.things.get(&who).and_then(|t| t.platoon);
+                s.push(Value::bool(self.fighting(platoon.unwrap_or(who))));
             }
             "GET_NUMBER_BUILT_IN_TOWN" | "GET_NUMBER_UNBUILT_IN_TOWN" => {
                 let (town, kind) = (s.pop().bits, s.pop().bits);

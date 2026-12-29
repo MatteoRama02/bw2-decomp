@@ -27,6 +27,11 @@ const SLOPE: f32 = 0.9;
 const FRONT: f32 = 9.0;
 /// Secondi di colpi di un solo uomo per abbattere una porta.
 const STRENGTH: f32 = 600.0;
+/// Massi che reggono un pezzo di muro e una porta.
+const BLOWS: u32 = 3;
+const GATE_BLOWS: f32 = 4.0;
+/// Metà del varco lasciato da un pezzo abbattuto.
+const GAP: f32 = 3.0;
 /// Le porte si aprono da sole ai propri soldati a questa distanza.
 const WELCOME: f32 = 14.0;
 
@@ -83,8 +88,35 @@ pub(crate) enum Leg {
     Break(usize),
 }
 
+/// Un pezzo di muro, che le catapulte possono abbattere.
+#[derive(Debug, Clone)]
+pub struct Block {
+    part: Placed,
+    /// Colpi che regge ancora.
+    left: u32,
+    /// Oggetto con cui lo conoscono gli script.
+    id: Option<u32>,
+}
+
+impl Block {
+    pub fn new(part: Placed) -> Self {
+        let left = BLOWS;
+        Self {
+            part,
+            left,
+            id: None,
+        }
+    }
+
+    fn at(&self) -> Vec3 {
+        let [x, y, z, ..] = self.part.1;
+        [x, y, z]
+    }
+}
+
 #[derive(Default)]
 pub struct Walls {
+    pub blocks: Vec<Block>,
     pub lines: Vec<Vec<Point>>,
     pub gates: Vec<Gate>,
     grid: Option<Grid>,
@@ -232,7 +264,105 @@ impl Grid {
     }
 }
 
+/// Un tracciato senza la parte vicina a un punto.
+fn cut(line: &[Point], [x, z]: Point) -> Vec<Vec<Point>> {
+    let gone = |p: &Point| (p[0] - x).hypot(p[1] - z) < GAP;
+    let near = |w: &[Point]| samples(w[0], w[1], 0.5).any(|p| gone(&p));
+    if !line.windows(2).any(near) {
+        return vec![line.to_vec()];
+    }
+    let mut all = vec![Vec::new()];
+    for w in line.windows(2) {
+        // I tratti lontani restano com'erano, con i loro estremi soltanto.
+        let step = if near(w) { 0.5 } else { f32::MAX };
+        for p in samples(w[0], w[1], step) {
+            if gone(&p) {
+                all.push(Vec::new());
+            } else if let Some(last) = all.last_mut() {
+                last.push(p);
+            }
+        }
+    }
+    all.retain(|l| l.len() > 1);
+    all
+}
+
 impl World {
+    /// Il pezzo di mura più vicino a un punto, come oggetto per gli script.
+    pub(crate) fn wall_at(&mut self, at: Vec3, reach: f32) -> Option<u32> {
+        let all = self.walls.blocks.iter().enumerate();
+        let near = all.map(|(i, b)| (flat(b.at(), at), i));
+        let near = near.filter(|(far, _)| *far <= reach);
+        let (_, i) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let block = &self.walls.blocks[i];
+        if block.id.is_some() {
+            return block.id;
+        }
+        let mut t = Thing::new(thing::WALL, 0, block.at());
+        t.fixed = true;
+        let id = self.new_id().bits;
+        self.things.insert(id, t);
+        self.walls.blocks[i].id = Some(id);
+        Some(id)
+    }
+
+    /// Un masso colpisce le mura e le porte vicine che non sono di chi l'ha tirato.
+    pub(crate) fn breach(&mut self, at: Vec3, reach: f32, side: u32) {
+        let mut gates = std::mem::take(&mut self.walls.gates);
+        for g in &mut gates {
+            let [x, z] = g.middle();
+            if flat([x, 0.0, z], at) < reach && !self.lets_in(g, side) {
+                g.strength -= STRENGTH / GATE_BLOWS;
+            }
+        }
+        self.walls.gates = gates;
+        let all = self.walls.blocks.iter().enumerate();
+        let near = all.map(|(i, b)| (flat(b.at(), at), i));
+        let near = near.filter(|(far, _)| *far < reach);
+        let Some((_, i)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+            return;
+        };
+        self.walls.blocks[i].left -= 1;
+        if self.walls.blocks[i].left > 0 {
+            return;
+        }
+        let block = self.walls.blocks.swap_remove(i);
+        let [x, _, z] = block.at();
+        block.id.into_iter().for_each(|id| self.remove(id));
+        self.taken.push(block.part);
+        let lines = self.walls.lines.iter();
+        self.walls.lines = lines.flat_map(|l| cut(l, [x, z])).collect();
+        self.walls.grid = None;
+        // Chi è in marcia ripensa la strada.
+        for p in &mut self.army.platoons {
+            if !p.legs.is_empty() {
+                (p.marching, p.legs) = (None, Default::default());
+            }
+        }
+    }
+
+    /// Dov'è una porta, se per quella parte è ancora chiusa.
+    pub(crate) fn shut(&self, gate: usize, side: u32) -> Option<Vec3> {
+        let g = self.walls.gates.get(gate)?;
+        let [x, z] = g.middle();
+        (!self.lets_in(g, side)).then(|| self.on_ground([x, 0.0, z]))
+    }
+
+    /// Vero se da un punto all'altro c'è una strada senza muri né porte chiuse.
+    pub(crate) fn reachable(&mut self, from: Vec3, to: Vec3, side: u32) -> bool {
+        let legs = self.way(from, to, side);
+        let mut here = from;
+        for leg in &legs {
+            match leg {
+                Leg::To(p) if self.walled(here, *p, side) => return false,
+                Leg::To(p) => here = *p,
+                Leg::Break(g) if self.shut(*g, side).is_some() => return false,
+                Leg::Break(_) => {}
+            }
+        }
+        !self.walled(here, to, side)
+    }
+
     /// Vero se quella parte può attraversare una porta.
     fn lets_in(&self, gate: &Gate, side: u32) -> bool {
         gate.is_open() || self.side(gate.town) == side

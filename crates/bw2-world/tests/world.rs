@@ -2331,3 +2331,157 @@ fn scripts_add_people_of_a_tribe() {
         assert_eq!((t.kind, t.sub_kind / 7), (4, 1));
     }
 }
+
+fn catapult(w: &mut World, town: Value, x: f32, z: f32) -> Value {
+    let mut ask = vec![Value::int(0), town];
+    ask.extend([x, 0.0, z].map(Value::float));
+    named(w, "CREATE_SIEGE_WEAPON", &ask).pop()
+}
+
+fn raze(w: &mut World, engine: Value, action: i32, target: Value) {
+    let ask = [Value::int(action), target, engine];
+    named(w, "ADD_OBJECT_TO_SIEGE_WEAPON_QUEUE", &ask);
+}
+
+fn tasks(w: &mut World, engine: Value) -> f32 {
+    let ask = [engine];
+    named(w, "GET_SIZE_OF_PLATOON_ACTION_QUEUE", &ask)
+        .pop()
+        .as_f32()
+}
+
+#[test]
+fn a_catapult_opens_a_way_through_the_walls() {
+    let (mut w, ours, gatehouse) = fortress();
+    let part = (
+        "m_norsewallfull".to_owned(),
+        [60.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+    );
+    w.walls.blocks = vec![bw2_world::walls::Block::new(part.clone())];
+    let mine = named(&mut w, "GET_TOWN_WITH_ID", &[Value::float(3.0)]).pop();
+    let across = [
+        ours,
+        Value::float(90.0),
+        Value::float(0.0),
+        Value::float(0.0),
+    ];
+    assert!(!is(&mut w, "OBJECT_CAN_NAV_TO_POS", &across));
+    let near = [62.0, 0.0, 1.0, 15.0].map(Value::float);
+    let wall = named(&mut w, "GET_NEARBY_WALL_SEGMENT", &near).pop();
+    assert!(is(&mut w, "THING_VALID", &[wall]));
+    let engine = catapult(&mut w, mine, 0.0, 30.0);
+    raze(&mut w, engine, 7, wall);
+    let on = [engine, Value::int(7), wall];
+    assert!(is(&mut w, "SIEGE_WEAPON_CURRENT_ACTION_IS_OBJECT", &on));
+    seconds(&mut w, 60.0);
+    assert!(!is(&mut w, "THING_VALID", &[wall]), "il muro è caduto");
+    assert!(w.taken().contains(&part));
+    assert_eq!(tasks(&mut w, engine), 0.0);
+    assert!(is(&mut w, "OBJECT_CAN_NAV_TO_POS", &across));
+    // Con un posto si tira una volta sola.
+    for _ in 0..5 {
+        let mut ask = vec![Value::int(5)];
+        ask.extend([60.0, 0.0, 200.0].map(Value::float));
+        ask.push(engine);
+        named(&mut w, "ADD_POSITION_TO_SIEGE_WEAPON_QUEUE", &ask);
+    }
+    assert!(!is(&mut w, "IS_GATE_OPEN", &[gatehouse]));
+    seconds(&mut w, 200.0);
+    assert_eq!(tasks(&mut w, engine), 0.0);
+    assert!(is(&mut w, "IS_GATE_OPEN", &[gatehouse]));
+}
+
+#[test]
+fn a_catapult_razes_enemy_buildings_only() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    let mut house = fixture(2, 0.0, 1.0);
+    (house.town, house.building) = (Some(7), Some(1));
+    house.position = [20.0, 0.0, 310.0];
+    let part = house.parts[0].clone();
+    w.fixtures.push(house);
+    let homes = [Value::int(1), other];
+    let count = |w: &mut World| named(w, "GET_NUMBER_BUILT_IN_TOWN", &homes).pop().as_f32();
+    assert_eq!(count(&mut w), 1.0);
+    let engine = catapult(&mut w, mine, 0.0, 40.0);
+    raze(&mut w, engine, 4, other);
+    raze(&mut w, engine, 4, mine);
+    seconds(&mut w, 30.0);
+    assert_eq!(count(&mut w), 1.0, "deve ancora arrivare a tiro");
+    seconds(&mut w, 300.0);
+    assert_eq!(count(&mut w), 0.0);
+    assert!(w.taken().contains(&part));
+    assert!(is(&mut w, "THING_VALID", &[other]), "il Centro resta");
+    assert_eq!(tasks(&mut w, engine), 0.0);
+}
+
+#[test]
+fn soldiers_and_catapults_can_destroy_each_other() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    let engine = catapult(&mut w, other, 0.0, 260.0);
+    let player = |w: &mut World, name, side: f32| {
+        let ask = [side, 0.0, 0.0, 260.0, 50.0].map(Value::float);
+        named(w, name, &ask).pop().bits
+    };
+    let near = "GET_SIEGE_WEAPON_OF_PLAYER_NEAR_POSITION_IN_RADIUS";
+    assert_eq!(player(&mut w, near, 1.0), engine.bits);
+    assert_eq!(player(&mut w, near, 0.0), 0);
+    let ours = troop(&mut w, 60, 0.0, 20.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    let before = size(&mut w, ours);
+    seconds(&mut w, 40.0);
+    assert!(size(&mut w, ours) < before, "i massi feriscono");
+    // Chi le arriva addosso la fa a pezzi.
+    let quiet = [Value::int(0), engine];
+    named(&mut w, "ENABLE_DISABLE_SIEGE_WEAPON_AUTO_ATTACK", &quiet);
+    let more = troop(&mut w, 60, 5.0, 40.0);
+    named(&mut w, "FLOCK_ATTACH", &[more, mine, Value::int(0)]);
+    march(&mut w, more, [0.0, 260.0]);
+    seconds(&mut w, 120.0);
+    assert!(!is(&mut w, "THING_VALID", &[engine]));
+}
+
+#[test]
+fn platoons_merge_into_one() {
+    let (mut w, mine, _) = neighbours();
+    let one = troop(&mut w, 60, 0.0, 50.0);
+    let two = troop(&mut w, 60, 20.0, 50.0);
+    for p in [one, two] {
+        named(&mut w, "FLOCK_ATTACH", &[p, mine, Value::int(0)]);
+    }
+    let all = size(&mut w, one) + size(&mut w, two);
+    let ask = "GET_SOLDIERS_IN_TOWN";
+    assert_eq!(named(&mut w, ask, &[mine]).pop().as_f32(), all);
+    named(&mut w, "MERGE_PLATOON_INTO_PLATOON", &[two, one]);
+    assert_eq!(size(&mut w, one), all);
+    assert!(!is(&mut w, "THING_VALID", &[two]));
+    assert_eq!(named(&mut w, ask, &[mine]).pop().as_f32(), all);
+    seconds(&mut w, 30.0);
+    assert!(!is(&mut w, "IS_FIGHTING", &[one]));
+}
+
+#[test]
+fn a_workshop_builds_a_catapult_for_the_player() {
+    let (mut w, _, pit) = capital(600.0);
+    let shop = integers(&mut w, CREATE, &[2, 17], &[40.0, 0.0, 0.0]).pop();
+    w.found(shop.bits, 17, 3);
+    seconds(&mut w, 0.2);
+    let roof = banner_near(&mut w, 40.0, 0.0);
+    let near = [0.0, 60.0, 0.0, 30.0, 60.0].map(Value::float);
+    let find = "GET_SIEGE_WEAPON_OF_PLAYER_NEAR_POSITION_IN_RADIUS";
+    let order = |w: &mut World| {
+        click(w, Some(roof.bits), 40.0, 0.0);
+        click(w, None, 60.0, 30.0);
+        named(w, find, &near).pop()
+    };
+    assert_eq!(order(&mut w).bits, 0, "manca il minerale");
+    let ore = [Value::int(2), Value::float(600.0), pit];
+    named(&mut w, "ADD_RESOURCE", &ore);
+    let engine = order(&mut w);
+    assert!(is(&mut w, "THING_VALID", &[engine]));
+    assert_eq!(stored(&mut w, 1, pit), 100.0);
+    seconds(&mut w, 60.0);
+    let at = w.things()[&engine.bits].position;
+    assert!((at[0] - 60.0).hypot(at[2] - 30.0) < 3.0, "{at:?}");
+}

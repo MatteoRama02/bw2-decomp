@@ -89,6 +89,9 @@ pub struct Scene {
     pub tribes: HashMap<u32, u32>,
     pub day: Option<[f32; 2]>,
     pub soldiers: Vec<bw2_world::battle::Soldier>,
+    pub catapults: Vec<bw2_world::siege::Catapult>,
+    /// Pezzi di mura.
+    pub blocks: Vec<bw2_world::walls::Block>,
     pub effect_files: Option<(Archive<File>, Files)>,
     /// Disegni della Barra strumenti, per nome.
     pub interface: HashMap<String, Vec<u8>>,
@@ -199,6 +202,8 @@ impl Scene {
             tribes: HashMap::new(),
             day: None,
             soldiers: Vec::new(),
+            catapults: Vec::new(),
+            blocks: Vec::new(),
             effect_files: None,
             interface: HashMap::new(),
             people: Vec::new(),
@@ -293,6 +298,13 @@ impl Scene {
         };
         let table = balance::soldiers(&list("Balance/GameBalanceArmy.txt"));
         self.soldiers = table.into_iter().map(soldier).collect();
+        let catapult = |[range, reload, scatter]: [f32; 3]| bw2_world::siege::Catapult {
+            range,
+            reload,
+            scatter,
+        };
+        let table = balance::catapults(&list("Balance/GameBalanceArmy.txt"));
+        self.catapults = table.into_iter().map(catapult).collect();
         self.acts = list("advspec1.txt");
         self.moves = list("ctrspec29.txt");
         // Senza dimostrazioni le lezioni si fanno lo stesso.
@@ -402,6 +414,9 @@ impl Scene {
             bw2_world::walls::Gate::new(g.ends, *town, leaves.collect())
         });
         self.gates = gates.collect();
+        let walls = groups.iter().filter(|(name, _)| name.contains("wallfull"));
+        let blocks = walls.flat_map(|(name, all)| all.iter().map(|&i| (name.to_string(), i)));
+        self.blocks = blocks.map(bw2_world::walls::Block::new).collect();
         self.tribes = map.tribes.iter().map(|(&a, &b)| (a, b)).collect();
         self.day = map.day;
         self.settlements.clone_from(&map.settlements);

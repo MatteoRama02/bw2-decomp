@@ -135,6 +135,8 @@ impl Show {
         world.owners.clone_from(&scene.owners);
         world.tribes.clone_from(&scene.tribes);
         world.soldiers.clone_from(&scene.soldiers);
+        world.catapults.clone_from(&scene.catapults);
+        world.walls.blocks.clone_from(&scene.blocks);
         if let Some(minutes) = scene.day {
             world.sky.day = minutes;
         }
@@ -155,6 +157,13 @@ impl Show {
             // Per cominciare da metà partita: la Barra strumenti c'è già.
             if name == "#barra" {
                 game.world.toolbar.present = true;
+                continue;
+            }
+            // `#catapulta=X/Z` ne schiera una di chi gioca.
+            if let Some(place) = name.strip_prefix("#catapulta=") {
+                let place = place.split_once('/').ok_or("catapulta: servono x e z")?;
+                game.world
+                    .park([place.0.parse::<f32>()?, place.1.parse::<f32>()?]);
                 continue;
             }
             // `#plotone=TIPO/X/Z/UOMINI` schiera dei soldati, con il tipo numerato come negli script.
@@ -426,6 +435,9 @@ impl Show {
                 }
                 // Sfasati, per non muoversi tutti all'unisono.
                 (None, None, Some(look)) => (look.idle, now + id as f32 * 0.37),
+                (None, Some(time), None) if t.kind == bw2_world::ENGINE => {
+                    ("a_greek_catapult_walk", time)
+                }
                 (None, _, None) => ("", 0.0),
             };
             let [pitch, roll] = t.tilt();
@@ -484,6 +496,7 @@ impl Show {
             facing: [x, z],
             ..extra(("m_genericarrow".into(), at), 0.0, 3.0)
         }));
+        all.extend((world.rocks()).map(|at| extra(("m_greek_catapult_ammo".into(), at), 0.0, 1.5)));
         // La pianta che si può prendere, in miniatura sul Centro città: gira su se stessa.
         let turn = world.motion() * 0.8;
         all.extend(world.blueprint().map(|plan| extra(plan, turn, 0.35)));
@@ -496,6 +509,9 @@ impl Show {
     pub fn report(&self) {
         for (side, men, [x, _, z], orders) in self.game.world.roll_call() {
             println!("plotone del giocatore {side}: {men} uomini a {x:.0},{z:.0}, {orders} ordini");
+        }
+        for (side, [x, _, z], orders) in self.game.world.batteries() {
+            println!("catapulta del giocatore {side} a {x:.0},{z:.0}, {orders} ordini");
         }
         for (town, side, people, [done, sites]) in self.game.world.towns() {
             println!("città {town} del giocatore {side}: {people} abitanti, {done} edifici, {sites} cantieri");

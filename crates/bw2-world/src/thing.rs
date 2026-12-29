@@ -43,6 +43,9 @@ pub(crate) const PLATOON: u32 = u32::MAX - 2;
 pub(crate) const LEAF: u32 = u32::MAX - 3;
 /// Proprietà di quasi tutto: il giocatore a cui appartiene.
 pub(crate) const OWNER: u32 = 22;
+/// Una catapulta, e un pezzo di mura che gli script hanno cercato: numeri nostri.
+pub const ENGINE: u32 = u32::MAX - 4;
+pub(crate) const WALL: u32 = u32::MAX - 5;
 /// Secondi che un albero tagliato impiega a cadere.
 const FALL: f32 = 1.6;
 /// Tipo assegnato qui agli effetti: quello del gioco non è noto.

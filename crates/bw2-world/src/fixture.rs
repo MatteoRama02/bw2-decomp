@@ -93,6 +93,18 @@ impl World {
         self.first(|t| t.building == Some(building) && t.town == town && t.is_site() && under(t))
     }
 
+    /// Apre il cantiere di un edificio previsto in un gruppo; quando sono finiti, niente.
+    pub(crate) fn begin(&mut self, town: u32, building: u32, group: u32) -> Option<u32> {
+        let town = Some(self.number(town)?);
+        let same =
+            |(g, f): &(u32, Fixture)| *g == group && f.town == town && f.building == Some(building);
+        let i = self.plans.iter().position(same)?;
+        let (_, f) = self.plans.remove(i);
+        let id = self.new_id().bits;
+        self.things.insert(id, Thing::from_fixture(f));
+        Some(id)
+    }
+
     /// Un edificio di una città, costruito almeno fino al punto chiesto.
     pub(crate) fn building(&mut self, building: u32, town: u32, built: f32) -> Option<u32> {
         let town = self.things.get(&town)?.town?;

@@ -82,6 +82,10 @@ pub struct Map {
     /// Tracciati delle mura, e porte con la città a cui appartengono.
     pub walls: Vec<Vec<[f32; 2]>>,
     pub gates: Vec<(walls::Gate, Option<u32>)>,
+    /// Edifici previsti ma non ancora costruiti, con il gruppo a cui appartengono.
+    pub plans: Vec<(u32, Site)>,
+    /// Città che sono solo un piccolo insediamento.
+    pub settlements: Vec<u32>,
     /// Città di ogni gruppo di mura.
     wards: BTreeMap<u32, u32>,
     towers: BTreeMap<u32, Tower>,
@@ -258,6 +262,30 @@ impl Map {
         }
     }
 
+    /// Un edificio che gli script potranno far costruire. Fuori dai gruppi vale il gruppo 0.
+    fn add_plan(&mut self, args: &[String]) {
+        let site = (|| {
+            let name = args.get(2)?;
+            let (rotation, scale) = (thousandths(args, 3)?, thousandths(args, 4)?);
+            let models = names::models(name)?.into_iter();
+            let objects: Vec<_> = models
+                .filter_map(|m| object(args, 1, m, rotation, scale))
+                .collect();
+            let &Object { x, z, .. } = objects.first()?;
+            Some(Site {
+                kind: ABODE,
+                built: 0.0,
+                x,
+                z,
+                town: id(args, 0),
+                building: Some(building(name)?),
+                objects,
+            })
+        })();
+        let group = id(args, 9).unwrap_or(0);
+        self.plans.extend(site.map(|s| (group, s)));
+    }
+
     fn add_town(&mut self, args: &[String]) {
         if args.get(2).is_some_and(|owner| owner == "PLAYER_ONE") {
             self.player_town = id(args, 0);
@@ -349,6 +377,7 @@ impl Map {
                     }
                 }
                 "CREATE_FIELD" => map.add_field(&a),
+                "CREATE_PLANNED_BUILDING" | "CREATE_PLANNED_BUILDING_IN_GROUP" => map.add_plan(&a),
                 "SET_DAY_LENGTH" => {
                     let minutes = |i: usize| a.get(i)?.parse().ok().filter(|m| *m > 0.0);
                     map.day = minutes(0).zip(minutes(1)).map(|(a, b)| [a, b]);
@@ -364,7 +393,11 @@ impl Map {
             }
             match name {
                 "CREATE_TREE" => map.add_site(TREE, 1.0, first),
-                "CREATE_BUILDING" | "CREATE_TOWN_CENTRE" => map.add_building(&a, 1.0, first),
+                "CREATE_BUILDING" | "CREATE_TOWN_CENTRE" => {
+                    map.add_building(&a, 1.0, first);
+                    let small = a.get(2).is_some_and(|n| n.starts_with("MINOR_SETTLEMENT"));
+                    map.settlements.extend(id(&a, 0).filter(|_| small));
+                }
                 "CREATE_NAMED_FEATURE" => map.add_site(FEATURE, 1.0, first),
                 "CREATE_MOBILE_STATIC" => {
                     // Il monolito dell'isola 3 è la roccia a cui si lega la creatura.

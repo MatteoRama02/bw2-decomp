@@ -127,6 +127,8 @@ impl Show {
         world.sounds.lengths = library.lengths();
         world.sounds.cues.clone_from(&library.cues);
         world.fixtures.clone_from(&scene.fixtures);
+        world.plans.clone_from(&scene.plans);
+        world.settlements.extend(&scene.settlements);
         world.walls.lines.clone_from(&scene.walls);
         world.walls.gates.clone_from(&scene.gates);
         world.player_town = scene.player_town;
@@ -494,6 +496,9 @@ impl Show {
     pub fn report(&self) {
         for (side, men, [x, _, z], orders) in self.game.world.roll_call() {
             println!("plotone del giocatore {side}: {men} uomini a {x:.0},{z:.0}, {orders} ordini");
+        }
+        for (town, side, people, [done, sites]) in self.game.world.towns() {
+            println!("città {town} del giocatore {side}: {people} abitanti, {done} edifici, {sites} cantieri");
         }
         let running: Vec<String> = self
             .game

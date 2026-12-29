@@ -37,7 +37,7 @@ pub use hand::{Hand, Pick};
 pub use objectives::{Entry, Objectives};
 pub use sound::Sound;
 use sound::Sounds;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 pub use steer::{Freedom, Motion, Steering, Take, ACT, MOVE, TURN};
 pub use tame::{Baggage, Tether};
 use thing::Act;
@@ -93,6 +93,12 @@ pub struct World {
     pub player_town: Option<u32>,
     /// Legno, minerale e maestosità di ogni edificio, dalle tabelle del gioco.
     pub costs: HashMap<u32, [f32; 3]>,
+    /// Edifici previsti dalla mappa, con il loro gruppo: aspettano che uno script li voglia.
+    pub plans: Vec<(u32, Fixture)>,
+    /// Città che sono solo un piccolo insediamento.
+    pub settlements: HashSet<u32>,
+    /// Abitanti oltre i quali in una città non nasce più nessuno.
+    crowds: HashMap<u32, usize>,
     pub toolbar: toolbar::Toolbar,
     migrations: migration::Migrations,
     army: army::Army,
@@ -173,6 +179,9 @@ impl World {
             hand: Hand::default(),
             player_town: None,
             costs: HashMap::new(),
+            plans: Vec::new(),
+            settlements: HashSet::new(),
+            crowds: HashMap::new(),
             toolbar: Default::default(),
             migrations: Default::default(),
             army: Default::default(),
@@ -1779,6 +1788,105 @@ impl Host for World {
                     bits: town.unwrap_or(0),
                     kind: OBJECT,
                 });
+            }
+            "GET_NUMBER_BUILT_IN_TOWN" | "GET_NUMBER_UNBUILT_IN_TOWN" => {
+                let (town, kind) = (s.pop().bits, s.pop().bits);
+                let count = |built| self.number_in(thing::ABODE, kind, town, built);
+                let built = count(1.0);
+                let count = match n.name {
+                    "GET_NUMBER_BUILT_IN_TOWN" => built,
+                    _ => count(0.0) - built,
+                };
+                s.push(Value::float(count as f32));
+            }
+            "BUILD_BUILDING_OF_TYPE_IN_GROUP" => {
+                let (group, kind, town) = (number(s) as u32, s.pop().bits, s.pop().bits);
+                s.push(Value {
+                    bits: self.begin(town, kind, group).unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "IS_TOWN_SETTLEMENT" => {
+                let town = self.number(s.pop().bits);
+                s.push(Value::bool(
+                    town.is_some_and(|n| self.settlements.contains(&n)),
+                ));
+            }
+            "GET_TOWN_PREVIOUS_OWNER" => {
+                let town = self.number(s.pop().bits);
+                let taken = town.and_then(|n| self.capture(n));
+                let owner = taken.map_or_else(|| self.side(town), |t| t.1);
+                s.push(Value::float(owner as f32));
+            }
+            "GET_PLAYER_CAPTURING" => {
+                let town = self.number(s.pop().bits);
+                let captor = town.and_then(|n| self.captor(n));
+                s.push(Value::float(captor.unwrap_or(army::NEUTRAL) as f32));
+            }
+            // Gli script leggono questi tempi ma non li usano: per ciò che non è mai successo
+            // lo zero è una scelta nostra.
+            "GET_TIME_SINCE_CAPTURE"
+            | "GET_TIME_SINCE_MIGRATION_STARTED"
+            | "GET_TIME_SINCE_MIGRATION_ARRIVED"
+            | "GET_TIME_SINCE_MIGRATION_ACCEPTED" => {
+                let town = self.number(s.pop().bits);
+                let since = town.and_then(|town| match n.name {
+                    "GET_TIME_SINCE_CAPTURE" => self.capture(town).map(|t| t.0),
+                    "GET_TIME_SINCE_MIGRATION_STARTED" => {
+                        self.migrations.started.get(&town).copied()
+                    }
+                    "GET_TIME_SINCE_MIGRATION_ARRIVED" => {
+                        self.migrations.arrived.get(&town).copied()
+                    }
+                    _ => self.migrations.moved.get(&town).copied(),
+                });
+                s.push(Value::float(since.map_or(0.0, |t| self.clock - t)));
+            }
+            "GET_TOTAL_MIGRATIONS_ACCPETED" => {
+                let town = self.number(s.pop().bits);
+                let count = town.and_then(|n| self.migrations.welcomed.get(&n));
+                s.push(Value::float(count.map_or(0.0, |&c| c as f32)));
+            }
+            "GET_NUM_OF_PLATOONS_OF_PLAYER" => {
+                let side = number(s) as u32;
+                s.push(Value::float(self.platoons_of(side) as f32));
+            }
+            "OBJECT_CAPACITY" => {
+                // Per ora si sa quanta gente sta in una città, non in un singolo edificio.
+                let town = self.number(s.pop().bits);
+                if town.is_none() {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                s.push(Value::float(town.map_or(0.0, |_| self.beds(town) as f32)));
+            }
+            "SET_TOWN_MAX_POPULATION" => {
+                let most = number(s).max(0.0) as usize;
+                if let Some(town) = self.number(s.pop().bits) {
+                    self.crowds.insert(town, most);
+                }
+            }
+            "TOWN_CAN_MIGRATE" => {
+                let (to, from) = (self.number(s.pop().bits), self.number(s.pop().bits));
+                let can = s.pop().bits != 0;
+                if let Some(towns) = from.zip(to) {
+                    self.migrations.allowed.insert(towns, can);
+                }
+            }
+            "CREATE_RANDOM_VILLAGER_OF_TRIBE" => {
+                let at = s.pop_vector();
+                let tribe = s.pop().bits.min(4);
+                // Sette mestieri per popolo: il primo è femminile.
+                let job = if self.random(0.0, 1.0) < 0.5 {
+                    0.0
+                } else {
+                    self.random(1.0, 6.0)
+                };
+                let id = self.new_id();
+                let sub_kind = tribe * 7 + job.clamp(0.0, 6.0) as u32;
+                let mut person = Thing::new(thing::VILLAGER, sub_kind, self.on_ground(at));
+                person.scripted = true;
+                self.things.insert(id.bits, person);
+                s.push(id);
             }
             "CALL_BUILDING_IN_TOWN" => {
                 s.pop();

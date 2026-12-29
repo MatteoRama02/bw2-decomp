@@ -79,6 +79,9 @@ pub struct Scene {
     pub effects: Option<Effects>,
     /// Edifici, alberi e campi che gli script possono cercare.
     pub fixtures: Vec<Fixture>,
+    /// Edifici previsti, con il loro gruppo.
+    pub plans: Vec<(u32, Fixture)>,
+    pub settlements: Vec<u32>,
     pub walls: Vec<Vec<[f32; 2]>>,
     pub gates: Vec<bw2_world::walls::Gate>,
     pub player_town: Option<u32>,
@@ -187,6 +190,8 @@ impl Scene {
             skies: HashMap::new(),
             effects: None,
             fixtures: Vec::new(),
+            plans: Vec::new(),
+            settlements: Vec::new(),
             walls: Vec::new(),
             gates: Vec::new(),
             player_town: None,
@@ -333,7 +338,9 @@ impl Scene {
         index: &Files,
     ) -> Result<()> {
         let mut doors: HashMap<&str, Option<Vec3>> = HashMap::new();
-        for site in &map.sites {
+        let sites = map.sites.iter().map(|s| (None, s));
+        let plans = map.plans.iter().map(|(group, s)| (Some(*group), s));
+        for (group, site) in sites.chain(plans) {
             let parts = site.objects.iter();
             let parts: Vec<_> = parts
                 .map(|o| (o.model.clone(), instance(o, terrain)))
@@ -356,7 +363,7 @@ impl Scene {
                     [at.x, terrain.elevation_at(at.x, at.z), at.z]
                 });
             }
-            self.fixtures.push(Fixture {
+            let fixture = Fixture {
                 kind: site.kind,
                 position: [site.x, terrain.elevation_at(site.x, site.z), site.z],
                 built: site.built,
@@ -364,7 +371,11 @@ impl Scene {
                 building: site.building,
                 door,
                 parts,
-            });
+            };
+            match group {
+                Some(group) => self.plans.push((group, fixture)),
+                None => self.fixtures.push(fixture),
+            }
         }
         Ok(())
     }
@@ -393,6 +404,7 @@ impl Scene {
         self.gates = gates.collect();
         self.tribes = map.tribes.iter().map(|(&a, &b)| (a, b)).collect();
         self.day = map.day;
+        self.settlements.clone_from(&map.settlements);
         self.owners = map.owners.iter().map(|(&a, &b)| (a, b)).collect();
         self.add_fixtures(map, terrain, &mut archive, index)?;
         let (mut placed, mut missing) = (0, Vec::new());

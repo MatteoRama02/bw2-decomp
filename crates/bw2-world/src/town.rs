@@ -199,7 +199,9 @@ impl World {
     /// Nasce un bambino, se nelle case c'è posto.
     fn birth(&mut self, at: Vec3, town: Option<u32>) {
         let lives = |t: &&Thing| t.is_person() && t.town == town && !t.is_dead();
-        if self.things.values().filter(lives).count() >= self.beds(town) {
+        let most = town.and_then(|n| self.crowds.get(&n)).copied();
+        let room = self.beds(town).min(most.unwrap_or(usize::MAX));
+        if self.things.values().filter(lives).count() >= room {
             return;
         }
         let near = self.things.values().filter(lives);

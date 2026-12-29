@@ -2030,9 +2030,17 @@ fn enemy_towns_recruit_and_conquer() {
     named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
     let take = [Value::int(21), other, ours];
     named(&mut w, "ADD_OBJECT_TO_PLATOON_QUEUE", &take);
+    let ask = |w: &mut World, name, of| named(w, name, &[of]).pop().as_f32();
+    let armies = "GET_NUM_OF_PLATOONS_OF_PLAYER";
+    assert_eq!(ask(&mut w, armies, Value::float(1.0)), 1.0);
+    assert_eq!(ask(&mut w, "GET_PLAYER_CAPTURING", other), 7.0);
     seconds(&mut w, 400.0);
     assert_eq!(owner(&mut w, other), 0.0);
     assert!(!is(&mut w, "THING_VALID", &[platoon]));
+    assert_eq!(ask(&mut w, armies, Value::float(1.0)), 0.0);
+    assert_eq!(ask(&mut w, "GET_TOWN_PREVIOUS_OWNER", other), 1.0);
+    let since = ask(&mut w, "GET_TIME_SINCE_CAPTURE", other);
+    assert!(since > 0.0 && since < 400.0);
 }
 
 #[test]
@@ -2245,4 +2253,81 @@ fn a_ranged_armoury_recruits_archers() {
     assert_ne!(men.bits, 0);
     let bows = |t: &&bw2_world::Thing| t.tool.is_some_and(|a| a.contains("bow"));
     assert_eq!(w.things().values().filter(bows).count(), 10);
+}
+
+#[test]
+fn a_town_builds_what_the_map_had_planned() {
+    let (mut w, mine, pit) = capital(0.0);
+    let p = villager(&mut w, 1.0);
+    named(&mut w, "FLOCK_ATTACH", &[p, mine, Value::int(0)]);
+    named(&mut w, "RELEASE_FROM_SCRIPT", &[p]);
+    let plan = |x| {
+        let mut f = fixture(2, x, 0.0);
+        (f.town, f.building) = (Some(3), Some(1));
+        f
+    };
+    w.plans = vec![(1, plan(30.0)), (2, plan(45.0))];
+    let count = |w: &mut World, name| named(w, name, &[Value::int(1), mine]).pop().as_f32();
+    let built = count(&mut w, "GET_NUMBER_BUILT_IN_TOWN");
+    assert_eq!(count(&mut w, "GET_NUMBER_UNBUILT_IN_TOWN"), 0.0);
+    let begin = |w: &mut World, group| {
+        let ask = [mine, Value::int(1), Value::float(group)];
+        named(w, "BUILD_BUILDING_OF_TYPE_IN_GROUP", &ask).pop()
+    };
+    let site = begin(&mut w, 2.0);
+    assert_eq!(w.things()[&site.bits].position[0], 45.0);
+    assert_eq!(begin(&mut w, 2.0).bits, 0, "il gruppo è finito");
+    assert_eq!(count(&mut w, "GET_NUMBER_UNBUILT_IN_TOWN"), 1.0);
+    let wood = [Value::int(1), Value::float(1000.0), pit];
+    named(&mut w, "ADD_RESOURCE", &wood);
+    seconds(&mut w, 4000.0);
+    assert_eq!(count(&mut w, "GET_NUMBER_BUILT_IN_TOWN"), built + 1.0);
+    assert_eq!(count(&mut w, "GET_NUMBER_UNBUILT_IN_TOWN"), 0.0);
+}
+
+#[test]
+fn a_town_tells_its_size_and_history() {
+    let (mut w, mine, other) = neighbours();
+    let ask = |w: &mut World, name, town| named(w, name, &[town]).pop().as_f32();
+    w.settlements.insert(7);
+    assert!(is(&mut w, "IS_TOWN_SETTLEMENT", &[other]));
+    assert!(!is(&mut w, "IS_TOWN_SETTLEMENT", &[mine]));
+    assert_eq!(ask(&mut w, "OBJECT_CAPACITY", other), 40.0);
+    assert_eq!(ask(&mut w, "GET_TOWN_PREVIOUS_OWNER", other), 7.0);
+    assert_eq!(ask(&mut w, "GET_TIME_SINCE_MIGRATION_STARTED", other), 0.0);
+    named(&mut w, "START_MIGRATION", &[other, mine]);
+    seconds(&mut w, 310.0);
+    let started = ask(&mut w, "GET_TIME_SINCE_MIGRATION_STARTED", other);
+    let arrived = ask(&mut w, "GET_TIME_SINCE_MIGRATION_ARRIVED", other);
+    assert!(started > 300.0 && arrived > 0.0 && arrived < started);
+    assert_eq!(ask(&mut w, "GET_TOTAL_MIGRATIONS_ACCPETED", mine), 0.0);
+}
+
+#[test]
+fn a_single_pair_of_towns_can_be_kept_apart() {
+    let (mut w, mine, other) = neighbours();
+    let near = [other, mine, Value::float(-10.0)];
+    named(&mut w, "SET_THRESHOLD", &near);
+    let any = [Value::int(1), other];
+    named(&mut w, "SET_TOWN_CAN_MIGRATE_TO_ANY", &any);
+    let mut leaves = |can: i32| {
+        named(&mut w, "TOWN_CAN_MIGRATE", &[Value::int(can), other, mine]);
+        seconds(&mut w, 11.0);
+        let flag = named(&mut w, "MIGRATION_IN_PROGRESS", &[other, mine]).pop();
+        flag.bits != 0
+    };
+    assert!(!leaves(0));
+    assert!(leaves(1));
+}
+
+#[test]
+fn scripts_add_people_of_a_tribe() {
+    let mut w = world();
+    let at = [5.0, 0.0, 6.0].map(Value::float);
+    let ask = [&[Value::int(1)], &at[..]].concat();
+    for _ in 0..20 {
+        let who = named(&mut w, "CREATE_RANDOM_VILLAGER_OF_TRIBE", &ask).pop();
+        let t = &w.things()[&who.bits];
+        assert_eq!((t.kind, t.sub_kind / 7), (4, 1));
+    }
 }

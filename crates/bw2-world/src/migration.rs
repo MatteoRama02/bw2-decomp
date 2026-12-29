@@ -49,7 +49,14 @@ struct Migration {
 pub(crate) struct Migrations {
     under_way: Vec<Migration>,
     /// Città rimaste vuote perché tutti si sono trasferiti, e da quando.
-    moved: HashMap<u32, f32>,
+    pub(crate) moved: HashMap<u32, f32>,
+    /// Quando la gente di una città è partita e quando è arrivata al confine.
+    pub(crate) started: HashMap<u32, f32>,
+    pub(crate) arrived: HashMap<u32, f32>,
+    /// Quante volte una città ha accolto la gente di un'altra.
+    pub(crate) welcomed: HashMap<u32, u32>,
+    /// Permessi dati a due città precise: valgono più di quello generale.
+    pub(crate) allowed: HashMap<(u32, u32), bool>,
     /// Di quanto la seconda città deve essere più maestosa della prima.
     pub thresholds: HashMap<(u32, u32), f32>,
     /// Città che possono decidere da sole di partire.
@@ -192,6 +199,8 @@ impl World {
             }
             self.send(p, slot(goal, i));
         }
+        self.migrations.started.insert(from, self.clock);
+        self.migrations.arrived.remove(&from);
         self.migrations.under_way.push(Migration {
             flag: id,
             from,
@@ -235,6 +244,10 @@ impl World {
         });
         for m in &under_way {
             let waits = flat(self.position(m.flag), m.goal) <= 0.5;
+            if waits {
+                let first = self.migrations.arrived.entry(m.from);
+                first.or_insert(self.clock);
+            }
             if let Some(t) = self.things.get_mut(&m.flag) {
                 if t.mesh.as_deref() != Some(BANNERS[usize::from(waits)]) {
                     t.mesh = Some(BANNERS[usize::from(waits)].into());
@@ -249,7 +262,8 @@ impl World {
         let wishes = self.migrations.thresholds.iter();
         let wishes: Vec<_> = wishes
             .filter(|((from, to), &gap)| {
-                self.migrations.free.contains(from)
+                let free = self.migrations.free.contains(from);
+                *self.migrations.allowed.get(&(*from, *to)).unwrap_or(&free)
                     && self.impressiveness(*to) >= self.impressiveness(*from) + gap
             })
             .map(|(&towns, _)| towns)
@@ -272,6 +286,7 @@ impl World {
         let m = self.migrations.under_way.remove(i);
         self.remove(flag);
         self.migrations.moved.insert(m.from, self.clock);
+        *self.migrations.welcomed.entry(m.to).or_default() += 1;
         for (i, id) in m.people.into_iter().enumerate() {
             if let Some(t) = self.things.get_mut(&id) {
                 t.town = Some(m.to);

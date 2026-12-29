@@ -187,3 +187,25 @@ fn map_walls_belong_to_a_town_and_scripts_can_find_the_gate() {
         (ABODE, Some(33), Some(1), 23.0)
     );
 }
+
+#[test]
+fn planned_buildings_wait_in_their_group() {
+    let map = bw2_formats::map::Map::parse(
+        "CREATE_TOWN_CENTRE(2, \"8,9\", \"MINOR_SETTLEMENT_MONASTERY\", 0, 1000, 0)\n\
+         CREATE_PLANNED_BUILDING(3, \"1,2\", \"NORSE_ABODE_A\", 0, 1000, 0, 0, 0, 0)\n\
+         CREATE_PLANNED_BUILDING_IN_GROUP(14, \"3,4\", \"JAPANESE_ABODE_B\", 0, 1000, 0, 0, 0, 0, 2)\n",
+    );
+    let plan = |(group, s): &(u32, bw2_formats::map::Site)| {
+        let model = s.objects[0].model.clone();
+        (*group, s.town, s.building, s.built, model)
+    };
+    let plans: Vec<_> = map.plans.iter().map(plan).collect();
+    let expected = [
+        (0, Some(3), Some(0), 0.0, "m_norseabodea".to_owned()),
+        (2, Some(14), Some(1), 0.0, "m_japaneseabodeb".to_owned()),
+    ];
+    assert_eq!(plans, expected);
+    assert_eq!(map.settlements, [2]);
+    // Finché nessuno li comincia non sono da disegnare.
+    assert_eq!(map.objects.len(), 1);
+}

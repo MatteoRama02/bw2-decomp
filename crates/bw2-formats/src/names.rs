@@ -17,6 +17,12 @@ pub fn models(name: &str) -> Option<Vec<String>> {
     {
         return embellishment(civ, kind).map(|m| vec![m]);
     }
+    // Tre popoli hanno un centro piccolo; che il monastero sia quello giapponese è un'ipotesi.
+    match name.as_str() {
+        "minor_settlement_aztec" => return Some(vec!["m_aztectowncentre_minor".into()]),
+        "minor_settlement_monastery" => return Some(vec!["m_japanesetowncentre_minor".into()]),
+        _ => {}
+    }
     if let Some((civ, kind)) = name.split_once("_abode_") {
         return building(civ, kind);
     }

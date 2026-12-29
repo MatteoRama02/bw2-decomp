@@ -113,6 +113,8 @@ pub(crate) struct Army {
     pub dropped: u32,
     /// Quanto è avanti la conquista di ogni città, da 0 a 1.
     taking: HashMap<u32, (f32, u32)>,
+    /// Quando una città è stata presa l'ultima volta, e a chi.
+    captured: HashMap<u32, (f32, u32)>,
     /// Città prese con la forza.
     pub stormed: HashSet<u32>,
     /// Percorsi preparati dagli script.
@@ -594,8 +596,10 @@ impl World {
         all.collect::<Vec<_>>()
             .into_iter()
             .for_each(|id| self.disband(id));
+        let before = self.side(Some(town));
         self.owners.insert(town, side);
         self.army.stormed.insert(town);
+        self.army.captured.insert(town, (self.clock, before));
         if let Some(flag) = self.leaving(town) {
             self.turn_away(flag);
         }
@@ -609,6 +613,21 @@ impl World {
 
     pub(crate) fn under_takeover(&self, town: u32, side: u32) -> bool {
         self.army.taking.get(&town).is_some_and(|t| t.1 == side)
+    }
+
+    /// Chi sta prendendo una città.
+    pub(crate) fn captor(&self, town: u32) -> Option<u32> {
+        self.army.taking.get(&town).map(|t| t.1)
+    }
+
+    /// Quando è stata presa una città, e di chi era prima.
+    pub(crate) fn capture(&self, town: u32) -> Option<(f32, u32)> {
+        self.army.captured.get(&town).copied()
+    }
+
+    pub(crate) fn platoons_of(&self, side: u32) -> usize {
+        let all = self.army.platoons.iter();
+        all.filter(|p| self.flock_side(p) == side).count()
     }
 
     pub(crate) fn platoon_in(&self, town: u32) -> Option<u32> {

@@ -613,6 +613,30 @@ impl World {
         }
     }
 
+    /// Ogni città con un padrone: numero, giocatore, abitanti, edifici finiti e cantieri.
+    pub fn towns(&self) -> Vec<(u32, u32, usize, [usize; 2])> {
+        let mut all: Vec<u32> = self
+            .owners
+            .keys()
+            .copied()
+            .chain(self.player_town)
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        let census = |n: u32| {
+            let own = |t: &&Thing| t.town == Some(n) && !t.is_dead();
+            let mine = || self.things.values().filter(own);
+            let people = mine().filter(|t| t.is_person()).count();
+            let sites = mine().filter(|t| t.is_site()).count();
+            let known = mine().filter(|t| t.kind == thing::ABODE).count() - sites;
+            let wild = self.fixtures.iter();
+            let wild = wild.filter(|f| f.kind == thing::ABODE && f.town == Some(n));
+            let done = known + wild.filter(|f| f.built >= 1.0).count();
+            (n, self.side(Some(n)), people, [done, sites])
+        };
+        all.into_iter().map(census).collect()
+    }
+
     /// Quanti oggetti di un tipo ha una città, costruiti almeno fino a un certo punto.
     pub(crate) fn number_in(&self, kind: u32, sub: u32, town: u32, built: f32) -> usize {
         let Some(number) = self.things.get(&town).and_then(|t| t.town) else {

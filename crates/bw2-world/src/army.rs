@@ -97,6 +97,8 @@ pub(crate) struct Platoon {
     pub duels: HashMap<u32, (u32, f32)>,
     /// Affronta i nemici che vede.
     pub wary: bool,
+    /// Lascia stare i plotoni di chi gioca, se non lo attaccano.
+    pub spares: bool,
     /// Città che difende.
     pub guards: Option<u32>,
     /// Fino a quando un ordine vale più dei nemici vicini.
@@ -687,6 +689,12 @@ impl World {
             Some(Order::Fight(foe, _)) => ATTACK.contains(&action) && *foe == target,
             _ => false,
         }
+    }
+
+    /// Vero se il primo ordine è andare in un certo posto.
+    pub(crate) fn goes_to(&self, id: u32, at: Vec3) -> bool {
+        let order = self.platoon(id).and_then(|p| p.orders.front());
+        matches!(order, Some(Order::Go(to)) if flat(*to, at) < 1.0)
     }
 
     pub(crate) fn enqueue(&mut self, id: u32, order: Option<Order>) {

@@ -52,9 +52,11 @@ const FALL: f32 = 1.6;
 const EFFECT: u32 = u32::MAX;
 const SCROLL: u32 = u32::MAX - 1;
 /// Gli script misurano la velocità in unità per turno, e i turni sono dieci al secondo.
-const TURNS: f32 = 10.0;
+pub(crate) const TURNS: f32 = 10.0;
 /// Passo di chi cammina, in unità al secondo: quello dell'animazione maschile normale.
 pub(crate) const WALK_SPEED: f32 = 1.4;
+/// Di chi corre: segue il passo dell'animazione.
+pub(crate) const RUN_SPEED: f32 = 5.5;
 /// Gli script danno agli oggetti una quota imprecisa, a volte metri sotto il terreno.
 /// Chi è sepolto sale in superficie; chi è sospeso scende solo se manca meno di così,
 /// altrimenti sta su qualcos'altro.

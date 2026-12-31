@@ -1107,6 +1107,8 @@ fn a_creature_picks_up_a_villager_and_eats_or_frees_them() {
         seconds(&mut w, 40.0);
         assert!(done(&mut w));
         assert_eq!(held(&mut w), who.bits);
+        assert!(is(&mut w, "IN_CREATURE_HAND", &[who, pet]));
+        assert!(!is(&mut w, "IN_CREATURE_HAND", &[pet, pet]));
         // In mano alla creatura non cammina e chi gioca non può prenderlo.
         assert_eq!(w.things()[&who.bits].pickable(), None);
         assert!(w.things()[&who.bits].position[1] > 1.0);
@@ -2535,4 +2537,77 @@ fn a_platoon_reaches_its_target_even_if_others_destroy_it() {
     seconds(&mut w, 120.0);
     let [x, _, z] = w.things()[&ours.bits].position;
     assert!(x.hypot(z - 330.0) < 5.0, "{x} {z}");
+}
+
+#[test]
+fn a_platoon_splits_changes_town_and_ignores_the_player() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    let whole = troop(&mut w, 80, 0.0, 30.0);
+    named(&mut w, "FLOCK_ATTACH", &[whole, other, Value::int(0)]);
+    let part = |w: &mut World, count: f32| {
+        let ask = [Value::float(count), whole];
+        named(w, "SPLIT_PLATOON_FROM_PLATOON", &ask).pop()
+    };
+    assert_eq!(part(&mut w, 30.0).bits, 0, "non può restare vuoto");
+    let scouts = part(&mut w, 12.0);
+    assert_eq!((size(&mut w, whole), size(&mut w, scouts)), (18.0, 12.0));
+    assert_eq!(owner(&mut w, scouts), 1.0);
+    // Va dove gli si dice, da solo.
+    let place = |x: f32| [Value::float(x), Value::float(0.0), Value::float(200.0)];
+    let goes = |w: &mut World, x: f32| {
+        let [a, b, c] = place(x);
+        is(
+            w,
+            "PLATOON_CURRENT_ACTION_IS_POS",
+            &[scouts, Value::int(1), a, b, c],
+        )
+    };
+    assert!(!goes(&mut w, 60.0));
+    let [a, b, c] = place(60.0);
+    let order = [Value::int(1), a, b, c, scouts];
+    named(&mut w, "ADD_POSITION_TO_PLATOON_QUEUE", &order);
+    assert!(goes(&mut w, 60.0) && !goes(&mut w, 50.0));
+    let still = w.things()[&whole.bits].position;
+    seconds(&mut w, 60.0);
+    let at = |w: &World, p: Value| w.things()[&p.bits].position;
+    assert!((at(&w, scouts)[0] - 60.0).abs() < 4.0);
+    assert!((at(&w, whole)[0] - still[0]).abs() < 8.0);
+    // Chi deve lasciar stare chi gioca non lo attacca.
+    for p in [whole, scouts] {
+        let calm = [Value::int(0), p];
+        named(
+            &mut w,
+            "ENABLE_DISABLE_PLATOON_RESPOND_TO_PLAYER_ARMIES",
+            &calm,
+        );
+    }
+    let ours = troop(&mut w, 60, 60.0, 5.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    let calm = [Value::int(0), ours];
+    named(
+        &mut w,
+        "SET_PLATOON_RESPONSE_TO_LOCAL_PLATOON_ATTACK",
+        &calm,
+    );
+    seconds(&mut w, 20.0);
+    assert_eq!(size(&mut w, ours), 5.0);
+    let react = [Value::int(1), scouts];
+    named(
+        &mut w,
+        "ENABLE_DISABLE_PLATOON_RESPOND_TO_PLAYER_ARMIES",
+        &react,
+    );
+    seconds(&mut w, 40.0);
+    assert!(!is(&mut w, "THING_VALID", &[ours]));
+    // Tutti i plotoni di una città passano a un'altra.
+    let soldiers = |w: &mut World, town| named(w, "GET_SOLDIERS_IN_TOWN", &[town]).pop().as_f32();
+    let all = soldiers(&mut w, other);
+    assert!(all > 18.0);
+    named(&mut w, "SET_PLATOONS_OF_TOWN_TO_TOWN", &[other, mine]);
+    assert_eq!(
+        (soldiers(&mut w, other), soldiers(&mut w, mine)),
+        (0.0, all)
+    );
+    assert_eq!(owner(&mut w, whole), 0.0);
 }

@@ -261,6 +261,7 @@ impl World {
             foe: None,
             duels: HashMap::new(),
             wary: true,
+            spares: false,
             guards: None,
             heed: 0.0,
         });
@@ -291,6 +292,49 @@ impl World {
             }
         }
         true
+    }
+
+    /// I plotoni di una città passano a un'altra.
+    pub(crate) fn transfer(&mut self, from: u32, to: u32) {
+        let all = self.army.platoons.iter();
+        let all = all.filter(|p| p.town == Some(from)).map(|p| p.id);
+        for id in all.collect::<Vec<_>>() {
+            self.enlist(id, to);
+        }
+    }
+
+    /// Stacca degli uomini da un plotone e ne fa un altro, che aspetta ordini.
+    pub(crate) fn split(&mut self, id: u32, count: usize) -> Option<Value> {
+        let p = self.army.platoons.iter_mut().find(|p| p.id == id)?;
+        // In tutti e due deve restare qualcuno.
+        if count == 0 || count >= p.men.len() {
+            return None;
+        }
+        let men = p.men.split_off(p.men.len() - count);
+        let unarmed = men
+            .iter()
+            .copied()
+            .filter(|m| p.unarmed.remove(m))
+            .collect();
+        p.duels.retain(|m, _| !men.contains(m));
+        p.marching = None;
+        let old = p.clone();
+        let new = self.new_id();
+        let at = self.position(men[0]);
+        let mut thing = Thing::new(thing::PLATOON, old.kind as u32, at);
+        thing.town = old.town;
+        self.things.insert(new.bits, thing);
+        for m in &men {
+            if let Some(t) = self.things.get_mut(m) {
+                t.platoon = Some(new.bits);
+            }
+        }
+        self.muster(new.bits, old.town, old.kind, men, unarmed, old.door);
+        if let Some(p) = self.army.platoons.last_mut() {
+            (p.owner, p.ahead) = (old.owner, old.ahead);
+            (p.wary, p.spares, p.guards) = (old.wary, old.spares, old.guards);
+        }
+        Some(new)
     }
 
     /// Adulti che una città può ancora arruolare.
@@ -483,7 +527,8 @@ impl World {
         foes()
             .filter(|q| far(q) < sight.max(self.soldier(q.kind).range))
             .filter(|q| {
-                q.foe == Some(me.id) || (far(q) < sight && (p.wary || wanted == Some(q.id)))
+                let seeks = p.wary && !(p.spares && q.side == PLAYER);
+                q.foe == Some(me.id) || (far(q) < sight && (seeks || wanted == Some(q.id)))
             })
             .min_by(|a, b| far(a).total_cmp(&far(b)))
             .map(|q| q.id)

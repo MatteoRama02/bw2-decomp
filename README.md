@@ -6,7 +6,7 @@ L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di u
 
 ## Stato
 
-![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 90,6%, funzioni riscritte 25,0%, fisica, regole e IA 0%](docs/progress.svg)
+![Avanzamento: animazioni, suoni e testi 100%, modelli 99,6%, chiamate degli script coperte 90,7%, funzioni riscritte 25,4%, fisica, regole e IA 0%](docs/progress.svg)
 
 Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «chiamate coperte» sono i punti degli script che usano una funzione già riscritta, a volte ancora in forma approssimata. Non misurano quanto manca a un gioco completo: fisica, regole e IA sono la parte più grande e non sono iniziate.
 
@@ -15,7 +15,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 | Lettura e scrittura degli script `.chl` (LHVM v12) | Funziona |
 | Disassemblatore degli script | Funziona |
 | Macchina virtuale che esegue gli script | Funziona |
-| Funzioni del gioco chiamate dagli script | Tutte con nome; 276 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
+| Funzioni del gioco chiamate dagli script | Tutte con nome; 282 realizzate su 1.106 (telecamera, dissolvenze, timer, personaggi, creature, consiglieri, dialoghi, musica, suoni, effetti e mano) |
 | Scene del gioco nel visualizzatore | Telecamera, persone, animali e oggetti; musica, voci, suoni e parte degli effetti visivi. Gli eserciti combattono con spade e archi e si fermano davanti alle mura; le catapulte le abbattono |
 | Effetti visivi | 4.042 schede lette. Dei 58 effetti che gli script chiamano per nome, 38 disegnati per intero, 18 in parte, 2 no |
 | Archivio `Everything.stuff`: elenco ed estrazione | Funziona |
@@ -260,7 +260,9 @@ Sull'isola 4 (`Land4.ter`, `Land4.chl`) i Norreni hanno un esercito: si allenano
 
 Sull'isola 6 (`Land6.ter`, `Land6.chl`) la capitale giapponese costruisce e recluta guidata dagli script originali: segue le piante previste nella mappa e cerca di avere più case ed edifici di noi. Si vince prendendola; poi la pergamena d'oro porta all'isola 7. In una partita simulata dall'inizio sono bastati quattro plotoni reclutati e gli arcieri che si hanno già: la capitale è caduta dopo circa 20 minuti. I Giapponesi non costruiscono ancora mura, campi e decorazioni.
 
-L'isola 7 (`Land7.ter`, `Land7.chl`) si vince prendendo la capitale; due clic sulla pergamena d'oro portano all'isola 8. In una partita simulata dall'inizio la capitale è caduta dopo circa 47 minuti: servono molte ville e genitori, poi tre ondate di soldati per abbattere le catapulte e passare le porte una alla volta. L'isola 8 si carica, ma le mancano ancora diverse funzioni.
+L'isola 7 (`Land7.ter`, `Land7.chl`) si vince prendendo la capitale; due clic sulla pergamena d'oro portano all'isola 8. In una partita simulata dall'inizio la capitale è caduta dopo circa 47 minuti: servono molte ville e genitori, poi tre ondate di soldati per abbattere le catapulte e passare le porte una alla volta.
+
+L'isola 8 (`Land8.ter`, `Land8.chl`) ha due capitali giapponesi, da prendere entrambe; poi la pergamena d'oro porta all'isola 9. Gli script guidano il loro esercito: un gruppo d'assalto di 80 uomini stacca gli esploratori, si accampa e attacca. Il finale è provato soltanto con grossi plotoni di prova, non con una partita dall'inizio. Mancano i miracoli del nemico, la sua Meraviglia, il fuoco e buona parte delle missioni secondarie. L'isola 9 si carica soltanto.
 
 Le catapulte tirano massi contro mura, porte, edifici e soldati. Un pezzo di muro abbattuto lascia un varco da cui si passa. Chi gioca le costruisce con la bandiera dell'Officina, poi posa la bandiera della catapulta sul bersaglio. Portata, tempo di carica e dispersione vengono da `GameBalanceArmy.txt`, con le colonne riconosciute dai valori. Prezzo, danni e resistenza sono scelti a occhio, e il significato di alcuni ordini degli script è dedotto dall'uso. I soldati la attaccano quando la vedono o se la loro bandiera viene posata lì; da troppo vicino non riesce a colpirli. Per provarne una: `#catapulta=X/Z` nell'elenco degli script.
 

@@ -1002,6 +1002,21 @@ impl Host for World {
                     t.forget_speed();
                 }
             }
+            "SET_VILLAGER_DEFAULT_SPEED" => {
+                // Gli script usano solo 0, il passo, e 2, che per l'uso che ne fanno è la corsa.
+                let (pace, who) = (s.pop().bits, s.pop().bits);
+                if let Some(t) = self.things.get_mut(&who) {
+                    t.forget_speed();
+                    if pace != 0 {
+                        let speed = Value::float(thing::RUN_SPEED / thing::TURNS);
+                        t.set_property(thing::SPEED, speed, None);
+                    }
+                }
+            }
+            "IN_CREATURE_HAND" => {
+                let (pet, who) = (s.pop().bits, s.pop().bits);
+                s.push(Value::bool(who != 0 && self.held_by(pet) == Some(who)));
+            }
             "VISUAL_EFFECT_POSITION_WITH_STRING" | "VISUAL_EFFECT_OBJECT_WITH_STRING" => {
                 let on_object = n.name == "VISUAL_EFFECT_OBJECT_WITH_STRING";
                 // Direzione e bersaglio servono ad altri tipi di effetto.
@@ -1477,6 +1492,33 @@ impl Host for World {
                 if let Some(p) = all.find(|p| p.id == id) {
                     p.wary = on;
                 }
+            }
+            "ENABLE_DISABLE_PLATOON_RESPOND_TO_PLAYER_ARMIES" => {
+                let (id, on) = (s.pop().bits, s.pop().bits != 0);
+                let mut all = self.army.platoons.iter_mut();
+                if let Some(p) = all.find(|p| p.id == id) {
+                    p.spares = !on;
+                }
+            }
+            "SPLIT_PLATOON_FROM_PLATOON" => {
+                let (id, count) = (s.pop().bits, number(s));
+                let platoon = self.split(id, count.max(0.0) as usize);
+                s.push(platoon.unwrap_or(Value {
+                    bits: 0,
+                    kind: OBJECT,
+                }));
+            }
+            "SET_PLATOONS_OF_TOWN_TO_TOWN" => {
+                let (to, from) = (self.number(s.pop().bits), self.number(s.pop().bits));
+                if let (Some(from), Some(to)) = (from, to) {
+                    self.transfer(from, to);
+                }
+            }
+            "PLATOON_CURRENT_ACTION_IS_POS" => {
+                // L'azione non conta: con una posizione è sempre andarci.
+                let (at, _action) = (s.pop_vector(), s.pop());
+                let id = s.pop().bits;
+                s.push(Value::bool(self.goes_to(id, at)));
             }
             "SET_PLATOON_RESPONSE_TO_TOWN_ATTACK" => {
                 let town = self.number(s.pop().bits);
@@ -2015,10 +2057,14 @@ impl Host for World {
                 let fresh = s.pop().bits != 0;
                 let (town, sub, kind) = (s.pop().bits, s.pop().bits, s.pop().bits);
                 let any = sub == fixture::ANY && matches!(kind, thing::FIELD | thing::VILLAGER);
-                if !any {
+                let found = if any {
+                    self.call_in(kind, town, fresh)
+                } else if kind == thing::ABODE && sub != fixture::ANY {
+                    self.building(sub, town, 0.0)
+                } else {
                     *self.missing.entry(id).or_default() += 1;
-                }
-                let found = any.then(|| self.call_in(kind, town, fresh)).flatten();
+                    None
+                };
                 s.push(Value {
                     bits: found.unwrap_or(0),
                     kind: OBJECT,

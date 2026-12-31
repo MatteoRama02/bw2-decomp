@@ -86,6 +86,8 @@ pub struct Map {
     pub plans: Vec<(u32, Site)>,
     /// Città che sono solo un piccolo insediamento.
     pub settlements: Vec<u32>,
+    /// Giacimenti: posto e minerale che contengono, o niente se sono senza fondo.
+    pub lodes: Vec<([f32; 2], Option<f32>)>,
     /// Città di ogni gruppo di mura.
     wards: BTreeMap<u32, u32>,
     towers: BTreeMap<u32, Tower>,
@@ -141,6 +143,22 @@ fn tree_model(name: &str) -> String {
 const WHEAT: f32 = 7.74;
 
 impl Map {
+    fn add_lode(&mut self, a: &[String]) {
+        let hole = || {
+            let hole = "m_genericorehole".to_owned();
+            object(a, 0, hole, thousandths(a, 2)?, thousandths(a, 3)?)
+        };
+        let Some(hole) = hole() else {
+            return;
+        };
+        let endless = a.get(1).is_some_and(|n| n.contains("Infinite"));
+        let ore = if endless { None } else { number(a, 4) };
+        if endless || ore.is_some() {
+            self.lodes.push(([hole.x, hole.z], ore));
+            self.objects.push(hole);
+        }
+    }
+
     fn add_tower(&mut self, a: &[String]) {
         let tower = || {
             let place = object(a, 2, String::new(), thousandths(a, 4)?, 1.0)?;
@@ -376,6 +394,7 @@ impl Map {
                         map.segments.push(Segment { group, from, to });
                     }
                 }
+                "CREATE_ORE_LODE" => map.add_lode(&a),
                 "CREATE_FIELD" => map.add_field(&a),
                 "CREATE_PLANNED_BUILDING" | "CREATE_PLANNED_BUILDING_IN_GROUP" => map.add_plan(&a),
                 "SET_DAY_LENGTH" => {

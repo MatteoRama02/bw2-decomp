@@ -209,3 +209,13 @@ fn planned_buildings_wait_in_their_group() {
     // Finché nessuno li comincia non sono da disegnare.
     assert_eq!(map.objects.len(), 1);
 }
+
+#[test]
+fn ore_lodes_say_how_much_they_hold() {
+    let map = bw2_formats::map::Map::parse(
+        "CREATE_ORE_LODE(\"1,2\", \"Ore Lode Normal\", 820, 880, 30000.0)\n\
+         CREATE_ORE_LODE(\"3,4\", \"Ore Lode Infinite\", 0, 1000, 0.0)\n",
+    );
+    assert_eq!(map.lodes, [([1.0, 2.0], Some(30000.0)), ([3.0, 4.0], None)]);
+    assert_eq!(map.objects[0].model, "m_genericorehole");
+}

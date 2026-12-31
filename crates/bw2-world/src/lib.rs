@@ -98,6 +98,8 @@ pub struct World {
     pub plans: Vec<(u32, Fixture)>,
     /// Città che sono solo un piccolo insediamento.
     pub settlements: HashSet<u32>,
+    /// Giacimenti: posto e minerale rimasto, o niente se sono senza fondo.
+    pub lodes: Vec<([f32; 2], Option<f32>)>,
     /// Abitanti oltre i quali in una città non nasce più nessuno.
     crowds: HashMap<u32, usize>,
     pub toolbar: toolbar::Toolbar,
@@ -115,6 +117,7 @@ pub struct World {
     /// Unico edificio che gli script lasciano prendere dal Centro città.
     pub(crate) menu: Option<u32>,
     /// Lavori che gli script hanno vietato, per città.
+    pub(crate) shift: Option<town::Shift>,
     pub(crate) jobs_off: std::collections::BTreeSet<(u32, u32)>,
     pub steering: Steering,
     /// Dimostrazioni della mano, per nome in minuscolo.
@@ -185,6 +188,7 @@ impl World {
             costs: HashMap::new(),
             plans: Vec::new(),
             settlements: HashSet::new(),
+            lodes: Vec::new(),
             crowds: HashMap::new(),
             toolbar: Default::default(),
             migrations: Default::default(),
@@ -195,6 +199,7 @@ impl World {
             tribes: HashMap::new(),
             soldiers: Vec::new(),
             menu: None,
+            shift: None,
             jobs_off: Default::default(),
             steering: Steering::default(),
             demos: HashMap::new(),

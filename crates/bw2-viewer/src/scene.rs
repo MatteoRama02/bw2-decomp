@@ -82,6 +82,7 @@ pub struct Scene {
     /// Edifici previsti, con il loro gruppo.
     pub plans: Vec<(u32, Fixture)>,
     pub settlements: Vec<u32>,
+    pub lodes: Vec<([f32; 2], Option<f32>)>,
     pub walls: Vec<Vec<[f32; 2]>>,
     pub gates: Vec<bw2_world::walls::Gate>,
     pub player_town: Option<u32>,
@@ -195,6 +196,7 @@ impl Scene {
             fixtures: Vec::new(),
             plans: Vec::new(),
             settlements: Vec::new(),
+            lodes: Vec::new(),
             walls: Vec::new(),
             gates: Vec::new(),
             player_town: None,
@@ -420,6 +422,7 @@ impl Scene {
         self.tribes = map.tribes.iter().map(|(&a, &b)| (a, b)).collect();
         self.day = map.day;
         self.settlements.clone_from(&map.settlements);
+        self.lodes.clone_from(&map.lodes);
         self.owners = map.owners.iter().map(|(&a, &b)| (a, b)).collect();
         self.add_fixtures(map, terrain, &mut archive, index)?;
         let (mut placed, mut missing) = (0, Vec::new());

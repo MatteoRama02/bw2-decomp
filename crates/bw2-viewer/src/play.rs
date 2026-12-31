@@ -129,6 +129,7 @@ impl Show {
         world.fixtures.clone_from(&scene.fixtures);
         world.plans.clone_from(&scene.plans);
         world.settlements.extend(&scene.settlements);
+        world.lodes.clone_from(&scene.lodes);
         world.walls.lines.clone_from(&scene.walls);
         world.walls.gates.clone_from(&scene.gates);
         world.player_town = scene.player_town;
@@ -313,6 +314,11 @@ impl Show {
             rows.push(format!("Tributi: {:.0}", world.tribute));
         }
         rows.extend(world.sundial().map(|t| format!("Ora: {t}")));
+        rows.extend(
+            world
+                .drafting()
+                .map(|n| format!("Dimensioni del plotone: {n}")),
+        );
         rows.extend(self.goals()?);
         (!rows.is_empty()).then(|| rows.join("\n"))
     }
@@ -512,6 +518,11 @@ impl Show {
         }
         let ([food, wood, ore], sites) = self.game.world.larders();
         println!("scorte: {food:.0} cibo, {wood:.0} legno, {ore:.0} minerale");
+        let [idle, farm, chop, mine, build, breed] = self.game.world.workforce();
+        println!(
+            "mestieri: {idle} liberi, {farm} contadini, {chop} taglialegna, {mine} minatori, \
+             {build} costruttori, {breed} genitori"
+        );
         for (kind, [x, _, z], built) in sites {
             println!("cantiere {kind} a {x:.0},{z:.0}: {:.0}%", built * 100.0);
         }

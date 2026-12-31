@@ -301,6 +301,7 @@ impl World {
         self.stop_building();
         self.put_down();
         self.sky.let_go();
+        self.pitch_tent();
         // Trascinata, la bandiera si posa lasciando il tasto; altrimenti serve un altro clic.
         if !still {
             self.command();

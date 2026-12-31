@@ -5,6 +5,8 @@ use crate::{distance, fixture::Placed, thing, Thing, Vec3, World};
 /// Mestieri dei Discepoli, come li numerano gli script.
 pub const FARMER: u32 = 1;
 pub const FORESTER: u32 = 2;
+/// Nessuno script lo nomina: è il numero libero fra il taglialegna e il costruttore.
+pub const MINER: u32 = 3;
 pub const BUILDER: u32 = 4;
 pub const BREEDER: u32 = 5;
 /// Chi dà una mano a un cantiere senza essere un Discepolo: per gli script non ha mestiere.
@@ -33,6 +35,10 @@ const PIT: f32 = 9.0;
 const FURROW: f32 = 3.5;
 const TRUNK: f32 = 5.0;
 
+/// Fin dove si lavora attorno a un giacimento.
+const MINE: f32 = 14.0;
+const RIM: f32 = 6.0;
+
 /// Fin dove si vede chi è dell'altro sesso.
 const COUPLE: f32 = 3.5;
 /// Secondi fra una nascita e l'altra di chi procrea.
@@ -51,6 +57,16 @@ pub(crate) enum Labour {
     Fetching,
     /// Porta a destinazione quella risorsa, in quella quantità.
     Carrying(u32, f32),
+}
+
+/// Ciò che chi lavora cerca di continuo, trovato una volta per ogni istante di lavoro.
+#[derive(Debug, Clone)]
+pub(crate) struct Shift {
+    pub sites: Vec<u32>,
+    /// Cantiere e sua catasta.
+    pub piles: Vec<(u32, u32)>,
+    /// Numero della città e suo Magazzino.
+    pub stores: Vec<(u32, u32)>,
 }
 
 /// Il mestiere e il posto in cui è stato assegnato.
@@ -97,6 +113,37 @@ impl World {
         number.map_or(0, |_| people.count())
     }
 
+    /// Quanti abitanti di chi gioca fanno ogni mestiere, da 0 (nessuno) a 5.
+    pub fn workforce(&self) -> [usize; 6] {
+        let mut all = [0; 6];
+        let adult = |t: &&Thing| t.kind == thing::VILLAGER && !t.is_dead() && t.platoon.is_none();
+        let ours = self.things.values().filter(adult);
+        for t in ours.filter(|t| self.ours(t.town)) {
+            let kind = t.trade.as_ref().map_or(0, |j| j.kind as usize);
+            all[if kind < 6 { kind } else { 0 }] += 1;
+        }
+        all
+    }
+
+    /// Adulti di chi gioca che non fanno niente, a disposizione della mano: chi è dentro un
+    /// edificio non si riesce a prendere.
+    pub fn idle_hands(&self) -> impl Iterator<Item = (u32, &Thing)> {
+        const INSIDE: f32 = 5.0;
+        let known = self.things.values().filter(|t| t.building.is_some());
+        let wild = self.fixtures.iter().filter(|f| f.building.is_some());
+        let roofs = known.map(|t| t.position).chain(wild.map(|f| f.position));
+        let roofs: Vec<Vec3> = roofs.collect();
+        let all = self.things.iter().map(|(&id, t)| (id, t));
+        all.filter(move |(_, t)| {
+            t.kind == thing::VILLAGER
+                && t.trade.is_none()
+                && t.platoon.is_none()
+                && !(t.scripted || t.carried || t.limbo || t.is_dead())
+                && self.ours(t.town)
+                && !roofs.iter().any(|&r| flat(r, t.position) < INSIDE)
+        })
+    }
+
     /// Adulto più vicino che non faccia già un certo mestiere.
     pub(crate) fn adult_near(&self, at: Vec3, reach: f32, busy: u32) -> Option<u32> {
         let free = self.things.iter().filter(|(_, t)| {
@@ -129,8 +176,15 @@ impl World {
         if self.in_field(at) {
             return Some(FARMER);
         }
-        if self.tree_near(at, TRUNK).is_some() {
+        // Fra un albero e una roccia conta quello più vicino.
+        let far = |p: Option<Vec3>| p.map(|p| flat(p, at));
+        let tree = far(self.tree_near(at, TRUNK));
+        let rock = far(self.ore_near(at, TRUNK));
+        if tree.is_some_and(|t| rock.is_none_or(|r| t <= r)) {
             return Some(FORESTER);
+        }
+        if rock.is_some() || self.lode_near(at, MINE).is_some() {
+            return Some(MINER);
         }
         self.partner(at, who, COUPLE).map(|_| BREEDER)
     }
@@ -245,9 +299,48 @@ impl World {
     }
 
     fn tree_near(&self, at: Vec3, reach: f32) -> Option<Vec3> {
-        let standing = |t: &&Thing| t.kind == thing::TREE && !t.carried && !t.falling();
+        self.standing_near(thing::TREE, at, reach)
+    }
+
+    /// Una roccia mineraria ancora al suo posto.
+    fn ore_near(&self, at: Vec3, reach: f32) -> Option<Vec3> {
+        self.standing_near(thing::ORE_ROCK, at, reach)
+    }
+
+    /// Giacimento non esaurito attorno a un punto.
+    fn lode_near(&self, at: Vec3, reach: f32) -> Option<usize> {
+        let far = |p: [f32; 2]| (p[0] - at[0]).hypot(p[1] - at[2]);
+        let lodes = self.lodes.iter().enumerate();
+        lodes
+            .filter(|(_, (_, ore))| ore.is_none_or(|o| o > 0.0))
+            .map(|(i, (p, _))| (far(*p), i))
+            .filter(|(d, _)| *d < reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| i)
+    }
+
+    /// Un carico di minerale: dal giacimento finché ce n'è, altrimenti da una roccia.
+    fn dig(&mut self, at: Vec3) -> f32 {
+        if let Some(i) = self.lode_near(at, MINE + TRUNK) {
+            return self.lodes[i].1.as_mut().map_or(LOAD, |left| {
+                let load = left.min(LOAD);
+                *left -= load;
+                load
+            });
+        }
+        // Le rocce attorno a un giacimento esaurito non danno altro.
+        let near = |p: [f32; 2]| (p[0] - at[0]).hypot(p[1] - at[2]) < MINE + TRUNK;
+        let spent = self.lodes.iter().any(|l| near(l.0));
+        match self.ore_near(at, TRUNK) {
+            Some(_) if !spent => LOAD,
+            _ => 0.0,
+        }
+    }
+
+    fn standing_near(&self, kind: u32, at: Vec3, reach: f32) -> Option<Vec3> {
+        let standing = |t: &&Thing| t.kind == kind && !t.carried && !t.falling();
         let grown = self.things.values().filter(standing).map(|t| t.position);
-        let wild = self.fixtures.iter().filter(|f| f.kind == thing::TREE);
+        let wild = self.fixtures.iter().filter(|f| f.kind == kind);
         grown
             .chain(wild.map(|f| f.position))
             .map(|p| (flat(p, at), p))
@@ -388,9 +481,19 @@ impl World {
             .filter(|(_, t)| idle(t))
             .map(|(&id, _)| id)
             .collect();
+        // Cantieri, cataste e Magazzini si cercano una volta sola per tutti.
+        let ids = |test: fn(&Thing) -> bool| self.things.iter().filter(move |(_, t)| test(t));
+        self.shift = Some(Shift {
+            sites: ids(Thing::is_site).map(|(&id, _)| id).collect(),
+            piles: ids(|t| t.serves.is_some())
+                .filter_map(|(&id, t)| Some((t.serves?, id)))
+                .collect(),
+            stores: Vec::new(),
+        });
         for id in workers {
             self.labour(id);
         }
+        self.shift = None;
     }
 
     fn labour(&mut self, id: u32) {
@@ -412,6 +515,7 @@ impl World {
                 return;
             }
             FARMER => ("a_p_farmer_harvesting", "m_genericscythe", FOOD),
+            MINER => ("a_p_sledgehammer", "m_generichammer", ORE),
             _ => ("a_p_chopping_tree", "m_genericaxe", WOOD),
         };
         let next = match trade.labour {
@@ -420,6 +524,13 @@ impl World {
                 if trade.kind == FARMER {
                     to[0] += self.random(-4.0, 4.0);
                     to[2] += self.random(-4.0, 4.0);
+                } else if trade.kind == MINER {
+                    // Attorno al buco, ognuno da una parte.
+                    let hole = self.lode_near(to, MINE).map(|i| self.lodes[i].0);
+                    if let Some([x, z]) = hole {
+                        let angle = self.random(0.0, std::f32::consts::TAU);
+                        to = self.on_ground([x + angle.cos() * RIM, to[1], z + angle.sin() * RIM]);
+                    }
                 } else if let Some(tree) = self.tree_near(to, 60.0) {
                     // Accanto al tronco, non dentro.
                     let away = flat(here, tree).max(0.1);
@@ -434,12 +545,24 @@ impl World {
             }
             Some(Labour::Working(end)) if self.clock < end => return,
             Some(Labour::Working(_)) => {
+                let load = if trade.kind == MINER {
+                    (ORE, self.dig(here))
+                } else {
+                    (load, LOAD)
+                };
+                if load.1 <= 0.0 {
+                    // Non c'è più niente da scavare: si torna semplici cittadini.
+                    if let Some(t) = self.things.get_mut(&id) {
+                        (t.trade, t.tool, t.act) = (None, None, None);
+                    }
+                    return;
+                }
                 let storage = self.storage_of(town).and_then(|s| self.things.get(&s));
                 let Some(to) = storage.map(|s| s.door.unwrap_or(s.position)) else {
                     return;
                 };
                 self.send(id, to);
-                Labour::Carrying(load, LOAD)
+                Labour::Carrying(load.0, load.1)
             }
             Some(Labour::Fetching) => return,
             Some(Labour::Carrying(load, amount)) => {
@@ -462,8 +585,18 @@ impl World {
     }
 
     pub(crate) fn storage_of(&mut self, town: Option<u32>) -> Option<u32> {
-        let town = self.town(town?)?;
-        Some(self.larder(town))
+        let number = town?;
+        let known = self.shift.as_ref().map(|s| s.stores.iter());
+        let known = known.and_then(|mut s| s.find(|(n, _)| *n == number));
+        if let Some(&(_, id)) = known.filter(|(_, id)| self.things.contains_key(id)) {
+            return Some(id);
+        }
+        let town = self.town(number)?;
+        let store = self.larder(town);
+        if let Some(shift) = self.shift.as_mut().filter(|_| store != town) {
+            shift.stores.push((number, store));
+        }
+        Some(store)
     }
 }
 

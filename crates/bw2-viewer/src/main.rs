@@ -223,6 +223,8 @@ struct Move {
     to: [f32; 2],
     /// Cerca la persona più vicina al punto di partenza.
     seek: bool,
+    /// `~~`: solo fra gli adulti liberi della propria città.
+    idle: bool,
     /// `^`: parte dalla bandiera o pergamena più vicina.
     flag: bool,
     /// `^#3`: parte dalla bandiera del quarto plotone di chi gioca, ovunque sia.
@@ -245,11 +247,16 @@ struct Move {
 enum Push {
     Button(Button),
     Key(usize),
+    /// Scrive a che punto è la partita.
+    Report,
 }
 
-/// `#barra`, `#compra`, `#avanti`, `#indietro`, `#tab3`, `#voce10` o `#f4`.
+/// `#barra`, `#compra`, `#avanti`, `#indietro`, `#tab3`, `#voce10`, `#f4` o `#stato`.
 fn push(name: &str) -> Result<Push> {
     let number = |prefix: &str| name.strip_prefix(prefix)?.parse::<u32>().ok();
+    if name == "stato" {
+        return Ok(Push::Report);
+    }
     Ok(Push::Button(match name {
         "barra" => Button::Opener,
         "compra" => Button::Buy,
@@ -284,13 +291,14 @@ struct Gesture {
 /// Mosse separate da spazi: `12:968,1508` è un clic, `40:967,1521>940,1540` prende e porta,
 /// `40:~967,1521>~0,0` lascia chi è più vicino accanto a qualcuno dell'altro sesso;
 /// `40:967,1521>>940,1540` prende e lancia, `40:~967,1521>940,1540` prende chi è più vicino,
+/// `40:~~967,1521>940,1540` l'adulto senza lavoro più vicino,
 /// `40:^#3` prende la bandiera del quarto plotone di chi gioca.
 /// La telecamera si muove premendo su un punto e trascinando di tanti punti dello schermo:
 /// `40:p967,1521>-300,0/2` sposta il terreno per due secondi, `r` gira attorno, `z` usa la
 /// rotellina per il primo dei due numeri, `s` trascina il cielo. Con `@` il punto è sullo schermo, da -1 a 1.
 /// `40:d967,1521` è un doppio clic, `40:m` un clic sulla propria creatura e `40:m0.3/2` la
 /// strofina per due secondi a 0,3 radianti al secondo: piano è una carezza, forte uno schiaffo.
-/// `40:#tab3` preme sulla Barra strumenti.
+/// `40:#tab3` preme sulla Barra strumenti, `40:#stato` scrive a che punto è la partita.
 fn moves(text: &str) -> Result<Vec<Move>> {
     let point = |t: &str| -> Result<[f32; 2]> {
         let (x, z) = t.split_once(',').ok_or("punto senza virgola")?;
@@ -304,6 +312,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             from: [0.0; 2],
             to: [0.0; 2],
             seek: false,
+            idle: false,
             flag: false,
             squad: None,
             meet: false,
@@ -370,6 +379,7 @@ fn moves(text: &str) -> Result<Vec<Move>> {
             },
             squad,
             seek: from.starts_with(['~', '^']),
+            idle: from.starts_with("~~"),
             flag: from.starts_with('^'),
             meet: path.contains(">~"),
             to: match squad {
@@ -422,6 +432,7 @@ fn rehearse(
     let mut stage = Stage::new(scene)?;
     let mut frame = (free, Extras::default());
     let (mut said, mut listed) = (None, None);
+    let (mut chosen, mut refused) = (None, Vec::new());
     let mut found = [0.0; 2];
     let mut lift = 0.0;
     let mut partner = None;
@@ -434,15 +445,24 @@ fn rehearse(
         if turn.seek {
             if now < turn.at + PRESS {
                 let far = |p: [f32; 3]| (p[0] - turn.from[0]).hypot(p[2] - turn.from[1]);
-                let people = show.world().things().values();
+                let world = &*show.world();
+                let people = world.things().values();
                 let people = people.filter(|t| match turn.flag {
                     true => t.is_flag() || t.is_scroll(),
                     false => t.pickable() == Some(bw2_world::Pick::Person),
                 });
+                let idle = world.idle_hands();
                 let near = match turn.squad {
                     Some(i) => {
-                        let flag = show.world().banners().nth(i);
-                        flag.and_then(|id| show.world().things().get(&id))
+                        let flag = world.banners().nth(i);
+                        flag.and_then(|id| world.things().get(&id))
+                    }
+                    None if turn.idle => {
+                        let idle = idle.filter(|(id, _)| !refused.contains(id));
+                        let far = |t: &(u32, &bw2_world::Thing)| far(t.1.position);
+                        let near = idle.min_by(|a, b| far(a).total_cmp(&far(b)));
+                        chosen = near.map(|(id, _)| id);
+                        near.map(|(_, t)| t)
                     }
                     None => people.min_by(|a, b| far(a.position).total_cmp(&far(b.position))),
                 };
@@ -496,6 +516,10 @@ fn rehearse(
         frame.1.bar = show.bar(ASPECT);
         for m in moves.iter().filter(|m| m.at <= now && now < m.at + DT) {
             match m.button {
+                Some(Push::Report) => {
+                    println!("{now:6.1}  stato");
+                    show.report();
+                }
                 Some(Push::Key(i)) => show.world().shortcut(i),
                 Some(Push::Button(b)) => {
                     // Come nella finestra: conta che cosa c'è sotto il puntatore.
@@ -600,6 +624,10 @@ fn rehearse(
             let passes = |t: f32| now < m.at + t && now + DT >= m.at + t;
             if m.clicks.iter().any(|c| passes(c[0])) {
                 let held = hand.grab(&frame.1.figures, Some(show.world()), &bounds);
+                // Chi è coperto da qualcosa non si riprova a prenderlo.
+                if show.world().hand.held != chosen {
+                    refused.extend(chosen);
+                }
                 println!(
                     "{now:6.1}  premuto: {}",
                     if held { "preso" } else { "clic" }

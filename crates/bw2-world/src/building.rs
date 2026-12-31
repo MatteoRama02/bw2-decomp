@@ -305,8 +305,15 @@ impl World {
 
     /// Cantiere più vicino a un punto, se ci si è sopra.
     pub(crate) fn site_near(&self, at: Vec3) -> Option<u32> {
-        let sites = self.things.iter().filter(|(_, t)| t.is_site());
-        sites
+        let all: Box<dyn Iterator<Item = (&u32, &Thing)>> = match &self.shift {
+            Some(s) => Box::new(
+                s.sites
+                    .iter()
+                    .filter_map(|id| Some((id, self.things.get(id)?))),
+            ),
+            None => Box::new(self.things.iter()),
+        };
+        all.filter(|(_, t)| t.is_site())
             .map(|(&id, t)| (flat(t.position, at), id, radius(t.building) + EDGE))
             .filter(|(d, _, reach)| d < reach)
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -315,6 +322,10 @@ impl World {
 
     /// Catasta di un cantiere.
     pub(crate) fn pile_of(&self, site: u32) -> Option<u32> {
+        if let Some(shift) = &self.shift {
+            let pile = shift.piles.iter().find(|(s, _)| *s == site);
+            return pile.map(|p| p.1).filter(|id| self.things.contains_key(id));
+        }
         let own = |t: &Thing| t.serves == Some(site);
         self.things.iter().find(|(_, t)| own(t)).map(|(&id, _)| id)
     }
@@ -332,6 +343,9 @@ impl World {
             (pile.serves, pile.town) = (Some(site), town);
             let id = self.new_id().bits;
             self.things.insert(id, pile);
+            if let Some(shift) = &mut self.shift {
+                shift.piles.push((site, id));
+            }
             id
         });
         if let Some(p) = self.things.get_mut(&pile) {
@@ -504,25 +518,35 @@ impl World {
     fn call_helpers(&mut self) {
         let sites = self.things.iter().filter(|(_, t)| t.is_site());
         let sites: Vec<_> = sites.map(|(&id, t)| (id, t.town, t.position)).collect();
+        if sites.is_empty() {
+            return;
+        }
+        let helps = |t: &Thing| {
+            let trade = t.trade.as_ref().filter(|j| j.kind == HELPER);
+            trade.map(|j| j.place)
+        };
+        let helpers: Vec<Vec3> = self.things.values().filter_map(helps).collect();
+        let idle = self.things.iter().filter(|(_, t)| {
+            t.kind == thing::VILLAGER
+                && t.trade.is_none()
+                && !(t.scripted || t.carried || t.limbo || t.is_dead() || t.busy())
+        });
+        let mut idle: Vec<_> = idle.map(|(&id, t)| (id, t.town, t.position)).collect();
         for (site, town, place) in sites {
             if town.is_none_or(|n| self.jobs_off.contains(&(n, BUILDER_JOB))) {
                 continue;
             }
-            let here = |t: &&Thing| {
-                (t.trade.as_ref()).is_some_and(|j| j.kind == HELPER && j.place == place)
-            };
-            let busy = self.things.values().filter(here).count();
+            let busy = helpers.iter().filter(|p| **p == place).count();
             let cost = self.needs(site).1;
             let wanted = HELPERS.max(((cost[0] + cost[1]) / SHARE) as usize);
-            let idle = self.things.iter().filter(|(_, t)| {
-                t.kind == thing::VILLAGER
-                    && t.town == town
-                    && t.trade.is_none()
-                    && !(t.scripted || t.carried || t.limbo || t.is_dead() || t.busy())
-            });
-            let mut idle: Vec<_> = idle.map(|(&id, t)| (flat(t.position, place), id)).collect();
-            idle.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, id) in idle.into_iter().take(wanted.saturating_sub(busy)) {
+            if busy >= wanted {
+                continue;
+            }
+            let near = idle.iter().filter(|(_, n, _)| *n == town);
+            let mut near: Vec<_> = near.map(|&(id, _, at)| (flat(at, place), id)).collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, id) in near.into_iter().take(wanted - busy) {
+                idle.retain(|p| p.0 != id);
                 if let Some(t) = self.things.get_mut(&id) {
                     t.trade = Some(Trade {
                         kind: HELPER,

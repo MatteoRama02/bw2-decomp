@@ -2611,3 +2611,72 @@ fn a_platoon_splits_changes_town_and_ignores_the_player() {
     );
     assert_eq!(owner(&mut w, whole), 0.0);
 }
+
+#[test]
+fn dragging_from_the_tent_makes_a_bigger_platoon_and_small_ones_merge() {
+    let (mut w, town, pit) = capital(0.0);
+    let armoury = integers(&mut w, CREATE, &[2, 15], &[40.0, 0.0, 0.0]).pop();
+    w.found(armoury.bits, 15, 3);
+    seconds(&mut w, 0.2);
+    let roof = banner_near(&mut w, 40.0, 0.0);
+    for i in 0..70 {
+        w.settle(22 + i % 2, false, [20.0 + (i % 20) as f32, 12.0], Some(3));
+    }
+    let ore = [Value::int(2), Value::float(2000.0), pit];
+    named(&mut w, "ADD_RESOURCE", &ore);
+    let soldiers = |w: &mut World| named(w, "GET_SOLDIERS_IN_TOWN", &[town]).pop().as_f32();
+    // Si pianta la tenda, si tiene premuto e ci si allontana.
+    click(&mut w, Some(roof.bits), 40.0, 0.0);
+    point(&mut w, 60.0, 40.0);
+    w.press(None);
+    assert_eq!(w.drafting(), Some(0));
+    point(&mut w, 60.0, 42.0);
+    assert_eq!(w.drafting(), Some(20));
+    point(&mut w, 60.0, 47.5);
+    assert_eq!(w.drafting(), Some(40));
+    assert_eq!(soldiers(&mut w), 0.0, "si recluta lasciando il tasto");
+    w.let_go(false);
+    assert_eq!((soldiers(&mut w), w.drafting()), (40.0, None));
+    assert_eq!(stored(&mut w, 2, pit), 1000.0);
+    // Non più di quanti ce ne sono.
+    click(&mut w, Some(roof.bits), 40.0, 0.0);
+    point(&mut w, 90.0, 40.0);
+    w.press(None);
+    point(&mut w, 90.0, 140.0);
+    assert_eq!(w.drafting(), Some(30));
+    w.let_go(false);
+    seconds(&mut w, 150.0);
+    assert_eq!(soldiers(&mut w), 70.0);
+    // La bandiera di uno lasciata sulla bandiera dell'altro li unisce.
+    let count = |w: &mut World| {
+        let ask = "GET_NUM_OF_PLATOONS_OF_PLAYER";
+        named(w, ask, &[Value::float(0.0)]).pop().as_f32()
+    };
+    assert_eq!(count(&mut w), 2.0);
+    let (a, b) = (
+        banner_near(&mut w, 60.0, 40.0),
+        banner_near(&mut w, 90.0, 40.0),
+    );
+    assert_ne!(a.bits, b.bits);
+    click(&mut w, Some(a.bits), 60.0, 40.0);
+    w.hand.over = Some(b.bits);
+    click(&mut w, None, 90.0, 40.0);
+    seconds(&mut w, 40.0);
+    assert_eq!((count(&mut w), soldiers(&mut w)), (1.0, 70.0));
+}
+
+#[test]
+fn a_miner_digs_until_the_lode_is_empty() {
+    let (mut w, town, pit) = capital(0.0);
+    w.lodes = vec![([60.0, 0.0], Some(60.0))];
+    let p = villager(&mut w, 1.0);
+    named(&mut w, "FLOCK_ATTACH", &[p, town, Value::int(0)]);
+    named(&mut w, "RELEASE_FROM_SCRIPT", &[p]);
+    let trade = |w: &mut World| named(w, "GET_DISCIPLE_TYPE", &[p]).pop().bits;
+    let before = stored(&mut w, 2, pit);
+    drop_at(&mut w, p, 56.0);
+    assert_eq!(trade(&mut w), 3);
+    seconds(&mut w, 400.0);
+    assert_eq!(stored(&mut w, 2, pit) - before, 60.0);
+    assert_eq!((w.lodes[0].1, trade(&mut w)), (Some(0.0), 0));
+}

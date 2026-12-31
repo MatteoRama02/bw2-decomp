@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub(crate) const ENEMY: u32 = 1;
 /// Righe della tabella per ogni popolo: dieci livelli da mischia e dieci da arciere.
 const RANKS: usize = 20;
-const LEVELS: usize = 10;
+pub(crate) const LEVELS: usize = 10;
 /// Righe dopo quelle dei popoli.
 const SKELETON: usize = 100;
 /// Salute tolta da un colpo a segno, e secondi fra un colpo e l'altro.

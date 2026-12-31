@@ -3,7 +3,7 @@
 //! Grandezza, costo e tempo di conquista sono scelti a occhio: le tabelle non hanno intestazioni.
 
 use crate::{
-    battle::{ENEMY, HEED},
+    battle::{ENEMY, HEED, LEVELS},
     building::Shake,
     siege::WORKSHOP,
     thing,
@@ -34,8 +34,15 @@ pub(crate) const MARCH: f32 = 0.2;
 /// Distanza fra un uomo e l'altro, e uomini per fila.
 const GAP: f32 = 1.5;
 const FILE: usize = 5;
+/// Oltre questi uomini la formazione è un quadrato.
+const CROWD: usize = 100;
 /// Quanto vicino a un Centro città lo si sta indicando, e da quanto vicino lo si conquista.
 const POINTED: f32 = 14.0;
+/// Trascinando si aggiunge una fila ogni tanto spazio, dopo un primo tratto che non conta.
+const LOOSE: f32 = 3.0;
+const ROW: f32 = 1.0;
+/// Da quanto vicino due plotoni si uniscono.
+const BESIDE: f32 = 12.0;
 const SIEGE: f32 = 25.0;
 /// Quanto davanti al Centro città si schierano.
 const BEFORE: f32 = 16.0;
@@ -58,12 +65,14 @@ pub(crate) enum Order {
     Take(u32, Vec3, Option<u32>),
     /// Un plotone nemico, e dov'era quando ci si è messi in marcia.
     Fight(u32, Vec3),
+    /// Un plotone amico a cui unirsi, e dov'è.
+    Join(u32, Vec3),
 }
 
 impl Order {
     fn place(&self) -> Vec3 {
         match self {
-            Order::Go(at) | Order::Take(_, at, _) | Order::Fight(_, at) => *at,
+            Order::Go(at) | Order::Take(_, at, _) | Order::Fight(_, at) | Order::Join(_, at) => *at,
         }
     }
 }
@@ -112,6 +121,8 @@ pub(crate) struct Army {
     roofs: HashMap<u32, u32>,
     /// Bandiera in mano a chi gioca.
     pub banner: Option<u32>,
+    /// Armeria di cui si sta scegliendo quanti uomini arruolare, posto indicato e uomini.
+    pitch: Option<(u32, Vec3, usize)>,
     /// Bandiere posate finora.
     pub dropped: u32,
     /// Quanto è avanti la conquista di ogni città, da 0 a 1.
@@ -136,8 +147,14 @@ pub(crate) struct Army {
 
 /// Posto di un uomo nella formazione, che guarda nella direzione data.
 pub(crate) fn rank(at: Vec3, [fx, fz]: [f32; 2], i: usize, men: usize) -> Vec3 {
-    let side = (i % FILE) as f32 - (FILE - 1) as f32 / 2.0;
-    let back = (i / FILE) as f32 - (men.div_ceil(FILE) - 1) as f32 / 2.0;
+    // Un plotone enorme in fila per cinque arriverebbe alla battaglia pochi uomini alla volta.
+    let wide = if men > CROWD {
+        (men as f32).sqrt().ceil() as usize
+    } else {
+        FILE
+    };
+    let side = (i % wide) as f32 - (wide - 1) as f32 / 2.0;
+    let back = (i / wide) as f32 - (men.div_ceil(wide) - 1) as f32 / 2.0;
     let (side, back) = (side * GAP, back * GAP);
     [
         at[0] - fz * side - fx * back,
@@ -172,15 +189,27 @@ impl World {
 
     /// Bandiera in mano: il modello e dove disegnarla.
     pub fn banner(&self) -> Option<(String, Vec3)> {
-        self.army.banner?;
-        let [x, y, z] = self.hand.position;
+        // Mentre si sceglie quanti uomini arruolare è piantata a terra.
+        let at = match self.army.pitch {
+            Some((_, at, _)) => at,
+            None => self.army.banner.map(|_| self.hand.position)?,
+        };
+        let [x, y, z] = at;
         Some((BANNER.to_owned(), [x, y + 0.5, z]))
     }
 
     /// Chi gioca ha premuto: vero se il gesto riguarda una bandiera dell'esercito.
     pub(crate) fn press_banner(&mut self, over: Option<u32>) -> bool {
-        if self.army.banner.is_some() {
-            self.command();
+        if let Some(flag) = self.army.banner {
+            let shop = |a: &u32| self.things.get(a).and_then(|t| t.building) == Some(WORKSHOP);
+            match self.armoury_of(flag).filter(|a| !shop(a)) {
+                // Tenendo premuto e trascinando si sceglie quanto sarà grande il plotone.
+                Some(armoury) => {
+                    self.army.banner = None;
+                    self.army.pitch = Some((armoury, self.hand.position, 0));
+                }
+                None => self.command(),
+            }
             return true;
         }
         // Le bandiere dei nemici non si prendono.
@@ -196,6 +225,42 @@ impl World {
             self.hand.shake = Shake::from(self.hand.position);
         }
         flag
+    }
+
+    /// Uomini che si stanno per arruolare, finché chi gioca tiene premuto.
+    pub fn drafting(&self) -> Option<usize> {
+        self.army.pitch.map(|(.., men)| men)
+    }
+
+    /// Più la mano si allontana dalla tenda, più il plotone è grande.
+    fn measure(&mut self) {
+        let Some((armoury, at, _)) = self.army.pitch else {
+            return;
+        };
+        let far = (flat(self.hand.position, at) - LOOSE).max(0.0);
+        let want = MEN + FILE * (far / ROW) as usize;
+        let town = self.things.get(&armoury).and_then(|a| a.town);
+        let men = town.map_or(0, |n| want.min(self.affordable(n)));
+        self.army.pitch = Some((armoury, at, men));
+    }
+
+    /// Chi gioca ha lasciato il tasto: il plotone scelto si recluta.
+    pub(crate) fn pitch_tent(&mut self) {
+        self.measure();
+        if let Some((armoury, at, men)) = self.army.pitch.take() {
+            self.army.dropped += 1;
+            self.recruit(armoury, at, men);
+        }
+    }
+
+    /// Un altro plotone di chi gioca, della stessa arma, indicato dalla mano.
+    fn friend_under(&self, id: u32) -> Option<u32> {
+        let over = self.hand.over?;
+        let arm = self.platoon(id)?.kind / LEVELS;
+        let mut all = self.army.platoons.iter();
+        let friend = all.find(|p| p.flag == over || p.men.contains(&over))?;
+        let same = friend.kind / LEVELS == arm && self.flock_side(friend) == PLAYER;
+        (same && friend.id != id).then_some(friend.id)
     }
 
     /// Posa la bandiera in mano: chi la segue obbedisce.
@@ -214,7 +279,7 @@ impl World {
                 self.buy_engine(armoury, at);
                 return;
             }
-            self.recruit(armoury, at);
+            self.recruit(armoury, at, MEN);
             return;
         }
         let Some(p) = self.army.platoons.iter().find(|p| p.flag == flag) else {
@@ -239,10 +304,13 @@ impl World {
                 Order::Fight(foe, at)
             }
             (_, Some((number, place))) => Order::Take(number, place, None),
-            _ => Order::Go(at),
+            _ => match self.friend_under(id) {
+                Some(friend) => Order::Join(friend, self.position(friend)),
+                None => Order::Go(at),
+            },
         };
         let heed = match order {
-            Order::Go(_) => self.clock + HEED,
+            Order::Go(_) | Order::Join(..) => self.clock + HEED,
             _ => 0.0,
         };
         if let Some(p) = self.army.platoons.iter_mut().find(|p| p.id == id) {
@@ -267,8 +335,17 @@ impl World {
             .min_by(|a, b| flat(a.1, at).total_cmp(&flat(b.1, at)))
     }
 
+    /// Quanti uomini una città può arruolare e armare.
+    fn affordable(&mut self, town: u32) -> usize {
+        let storage = self.storage_of(Some(town));
+        let ore = storage
+            .and_then(|s| self.things.get(&s))
+            .map_or(0.0, |s| s.stored(ORE));
+        self.recruits(town).len().min((ore / ORE_EACH) as usize)
+    }
+
     /// Forma un plotone con gli adulti più vicini all'Armeria, se c'è minerale per armarli.
-    fn recruit(&mut self, armoury: u32, at: Vec3) {
+    fn recruit(&mut self, armoury: u32, at: Vec3, want: usize) {
         let Some(a) = self.things.get(&armoury) else {
             return;
         };
@@ -289,11 +366,7 @@ impl World {
             .collect();
         men.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let storage = self.storage_of(Some(town));
-        let ore = storage
-            .and_then(|s| self.things.get(&s))
-            .map_or(0.0, |s| s.stored(ORE));
-        let armed = (ore / ORE_EACH) as usize;
-        let count = men.len().min(MEN).min(armed);
+        let count = want.min(self.affordable(town));
         if count < FEWEST {
             return;
         }
@@ -352,6 +425,7 @@ impl World {
     pub(crate) fn drill(&mut self, dt: f32) {
         self.keep_roofs();
         self.battle();
+        self.measure();
         if self.army.banner.is_some() && self.hand.shake.follow(self.hand.position, self.clock) {
             self.army.banner = None;
         }
@@ -385,6 +459,7 @@ impl World {
         for id in lost {
             self.disband(id);
         }
+        self.join_up();
         // Senza più soldati attorno la città si riprende subito.
         self.army
             .taking
@@ -395,6 +470,21 @@ impl World {
             if *done >= 1.0 {
                 self.conquer(town, side);
             }
+        }
+    }
+
+    /// Chi ha raggiunto il plotone a cui deve unirsi ne entra a far parte.
+    fn join_up(&mut self) {
+        let here = |p: &Platoon| match p.orders.front() {
+            Some(&Order::Join(into, _)) => {
+                let far = flat(self.position(p.id), self.position(into));
+                (far < BESIDE && self.platoon(into).is_some()).then_some((p.id, into))
+            }
+            _ => None,
+        };
+        let pairs: Vec<(u32, u32)> = self.army.platoons.iter().filter_map(here).collect();
+        for (from, into) in pairs {
+            self.merge(from, into);
         }
     }
 
@@ -482,6 +572,16 @@ impl World {
     fn obey(&mut self, p: &mut Platoon, dt: f32) -> Option<(u32, usize)> {
         // Chi insegue corregge la strada, e si ferma quando il nemico non c'è più.
         let ours = self.flock_side(p) == PLAYER;
+        if let Some(Order::Join(friend, at)) = p.orders.front_mut() {
+            match self.things.get(friend).map(|t| t.position) {
+                Some(now) if flat(now, *at) > 8.0 => *at = now,
+                Some(_) => {}
+                None => {
+                    p.orders.pop_front();
+                    p.marching = None;
+                }
+            }
+        }
         if let Some(Order::Fight(foe, at)) = p.orders.front_mut() {
             match self.things.get(foe).map(|t| t.position) {
                 Some(now) if flat(now, *at) > 8.0 => *at = now,
@@ -522,7 +622,7 @@ impl World {
             }
             // Una città si assedia da davanti, non da dentro il suo Centro.
             let short = match order {
-                Order::Go(_) | Order::Fight(..) => 0.0,
+                Order::Go(_) | Order::Fight(..) | Order::Join(..) => 0.0,
                 Order::Take(..) => BEFORE,
             };
             let ahead = p.ahead;
@@ -557,12 +657,12 @@ impl World {
             return None;
         }
         match order {
-            Order::Go(_) | Order::Fight(..) if !moving => {
+            Order::Go(_) | Order::Fight(..) | Order::Join(..) if !moving => {
                 p.orders.pop_front();
                 p.marching = None;
                 None
             }
-            Order::Go(_) | Order::Fight(..) => None,
+            Order::Go(_) | Order::Fight(..) | Order::Join(..) => None,
             Order::Take(town, ..) => {
                 if self.side(Some(town)) == self.flock_side(p) {
                     p.orders.pop_front();
@@ -731,5 +831,19 @@ impl World {
     pub(crate) fn moving(&self, id: u32) -> bool {
         let walks = |id: &u32| self.things.get(id).is_some_and(|t| t.walk.is_some());
         walks(&id) || self.men_of(id).iter().any(walks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_platoon_is_as_wide_as_it_is_deep() {
+        let place = |i, men| rank([0.0; 3], [0.0, 1.0], i, men);
+        let deep = |men: usize| place(0, men)[2] - place(men - 1, men)[2];
+        assert!((deep(20) / GAP - 3.0).abs() < 0.01);
+        assert!((deep(400) / GAP - 19.0).abs() < 0.01);
+        assert!(((place(19, 400)[0] - place(0, 400)[0]).abs() / GAP - 19.0).abs() < 0.01);
     }
 }

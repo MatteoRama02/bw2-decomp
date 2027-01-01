@@ -2,6 +2,8 @@
 name = "bw2-world"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 bw2-script = { path = "../bw2-script" }

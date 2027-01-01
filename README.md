@@ -2,7 +2,18 @@
 
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
-L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. **Oggi il gioco non è giocabile con questo progetto**, tranne alcuni tutorial e missioni: si possono leggere gli script, estrarre gli asset, esplorare le isole in 3D, afferrare e lanciare oggetti con la mano divina e rivedere alcune scene con personaggi, musica, voci e sottotitoli.
+L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. Il progetto è in **beta**: la storia si gioca isola per isola, ma mancano molte parti del gioco e la partita non si salva.
+
+## Scarica la beta
+
+[Versioni da scaricare](https://github.com/MatteoRama02/bw2-decomp/releases): `.dmg` per Mac (Apple Silicon e Intel) e `.exe` per Windows a 64 bit. Serve una copia installata del gioco: al primo avvio il programma chiede la cartella che contiene `Data` e `Scripts`.
+
+I programmi non sono firmati con un certificato a pagamento, quindi al primo avvio vanno sbloccati:
+
+- **Mac**: Impostazioni di Sistema → Privacy e sicurezza → «Apri comunque».
+- **Windows**: nella finestra di SmartScreen, «Ulteriori informazioni» → «Esegui comunque».
+
+Per cominciare da un'altra isola premi Ctrl (o Cmd) con 1, 2, 3, 4, 6, 7, 8 o 9; con 0 vai all'isola 11, l'ultima. Se il programma si chiude da solo, [apri una segnalazione](https://github.com/MatteoRama02/bw2-decomp/issues) e allega `errore.txt`, che sta in `~/Library/Application Support/bw2-decomp` su Mac e in `%APPDATA%\bw2-decomp` su Windows. Non allegare file del gioco.
 
 ## Stato
 
@@ -39,7 +50,7 @@ Le prime quattro barre contano i dati del gioco che si riescono a leggere. Le «
 
 Verificato sui 10 file `.chl` del disco europeo: 380.191 istruzioni e 1.196 script, riscritti identici all'originale byte per byte. Letti senza errori anche i 10 terreni e l'indice dei 3.928 file dell'archivio.
 
-Test e lint passano su macOS (Apple Silicon). Per Windows è stata verificata la compilazione del codice (`cargo check`), non ancora l'esecuzione.
+Test e lint passano su macOS (Apple Silicon). Su Windows GitHub compila il programma ed esegue i test e il comando `--version`; una partita vera non è ancora stata provata.
 
 ## Uso
 
@@ -47,6 +58,9 @@ Serve [Rust](https://rustup.rs) stabile.
 
 ```sh
 cargo build --release
+
+# Comincia la partita: cerca il gioco, o chiede dove si trova
+./target/release/bw2-viewer
 
 # Controlla uno o più script e la riscrittura byte per byte
 ./target/release/bw2-tools check percorso/Land1.chl
@@ -79,7 +93,7 @@ cargo build --release
 
 Gli script `.chl` si trovano in `Scripts/BW2`, l'archivio in `Data` e i terreni in `Data/landscape/BW2`, nella cartella del gioco installato.
 
-Nel visualizzatore: WASD per muoversi, Q ed E per scendere e salire, Maiusc per accelerare, Esc per uscire. Trascinando il terreno ci si sposta, con il tasto centrale o destro si gira attorno al punto indicato e la rotellina avvicina e allontana, come nel gioco. Tenendo premuto su un albero, una roccia, una persona o un animale la mano lo afferra: con la mano ferma lo posa, in movimento lo lancia. I tasti da F1 a F6 aprono i menu della Barra strumenti, quando il gioco la mostra. Usa Metal su macOS e Direct3D 12 o Vulkan su Windows.
+Nel visualizzatore: WASD per muoversi, Q ed E per scendere e salire, Maiusc per accelerare, Esc due volte per uscire. Trascinando il terreno ci si sposta, con il tasto centrale o destro si gira attorno al punto indicato e la rotellina avvicina e allontana, come nel gioco. Tenendo premuto su un albero, una roccia, una persona o un animale la mano lo afferra: con la mano ferma lo posa, in movimento lo lancia. I tasti da F1 a F6 aprono i menu della Barra strumenti, quando il gioco la mostra. Usa Metal su macOS e Direct3D 12 o Vulkan su Windows.
 
 Per usare solo la libreria:
 
@@ -346,5 +360,7 @@ cargo test --workspace
 Non allegare file del gioco, codice decompilato, seriali o crack, né nelle modifiche né nelle segnalazioni.
 
 ## Note legali
+
+Il codice è distribuito con licenza [GPL-3.0](LICENSE). Le librerie usate hanno le proprie licenze, raccolte in `LICENZE-LIBRERIE.txt` accanto a ogni versione.
 
 Progetto indipendente, non affiliato a Lionhead Studios, Electronic Arts o Microsoft. Black & White è un marchio dei rispettivi proprietari. Il repository non contiene file del gioco: serve una copia originale.

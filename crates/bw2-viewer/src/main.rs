@@ -1,3 +1,9 @@
+// Con un doppio clic su Windows non si apre il terminale.
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
+
 mod actors;
 mod audio;
 mod body;
@@ -7,6 +13,7 @@ mod effects;
 mod ground;
 mod hand;
 mod journey;
+mod launcher;
 mod mesh;
 mod objects;
 mod panel;
@@ -31,6 +38,7 @@ use journey::Island;
 use render::{Extras, Renderer};
 use scene::Scene;
 use std::{error::Error, fs, path::Path, process::ExitCode, time::Instant};
+use winit::event_loop::EventLoop;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -703,30 +711,60 @@ fn record(mut show: play::Show, library: Library, steps: u32, output: &str) -> R
     audio::write_wav(output, RATE, &all)
 }
 
+fn play(events: EventLoop<()>, island: Island, script: Option<&str>) -> Result<()> {
+    let (scene, show, library) = island.open(script, Baggage::default())?;
+    // Senza casse la scena si guarda lo stesso.
+    let audio = Audio::live(library);
+    let audio = audio.map_err(|e| eprintln!("audio: {e}")).ok();
+    window::run(events, scene, Some((island, show, audio)))
+}
+
+/// Il doppio clic: la partita dal principio, con gli errori in una finestra.
+fn launch() -> Result<()> {
+    launcher::keep_crashes().unwrap_or_else(|e| eprintln!("{e}"));
+    // Su macOS il ciclo degli eventi va creato prima di qualsiasi finestra.
+    let events = EventLoop::new()?;
+    let Some(game) = launcher::game() else {
+        return Ok(());
+    };
+    let [terrain, program] = launcher::first(&game);
+    play(events, Island::new(&terrain, &program), None)
+        .inspect_err(|e| launcher::complain(&e.to_string()))
+}
+
+/// Dal terminale di Windows i messaggi tornano al terminale.
+#[cfg(windows)]
+fn attach_console() {
+    extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    // SAFETY: funzione di kernel32 senza puntatori; se non c'è un terminale fallisce e basta.
+    unsafe { AttachConsole(u32::MAX) };
+}
+
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--version"] => {
+            println!("bw2-decomp {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         [file] => {
             let mut scene = Scene::load(file)?;
             // Senza archivio resta il solo terreno.
             if !scene.batches.is_empty() {
                 scene = scene.with_actors(file)?;
             }
-            window::run(scene, None)
+            window::run(EventLoop::new()?, scene, None)
         }
         [file, "--hand", x, z, seconds, output] => {
             let scene = Scene::load(file)?.with_actors(file)?;
             try_hand(scene, (x.parse()?, z.parse()?), seconds.parse()?, output)
         }
         [file, "--play", script_file, script] => {
-            let island = Island::new(file, script_file);
             // `partita` comincia l'isola dal principio.
             let script = Some(script).filter(|s| *s != "partita");
-            let (scene, show, library) = island.open(script, Baggage::default())?;
-            // Senza casse la scena si guarda lo stesso.
-            let audio = Audio::live(library);
-            let audio = audio.map_err(|e| eprintln!("audio: {e}")).ok();
-            window::run(scene, Some((island, show, audio)))
+            play(EventLoop::new()?, Island::new(file, script_file), script)
         }
         [file, "--play", script_file, script, seconds, output] => {
             let island = Island::new(file, script_file);
@@ -783,6 +821,7 @@ fn run() -> Result<()> {
             show_effects(scene, names, (x, z), seconds.parse()?, output)
         }
         _ => Err("uso:
+  bw2-viewer                comincia la partita
   bw2-viewer FILE.ter
   bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png|USCITA.wav]
   bw2-viewer FILE.ter --play FILE.chl SCRIPT --moves 'ISTANTE:X,Z>X,Z ...' SECONDI USCITA.png
@@ -795,7 +834,13 @@ fn run() -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    #[cfg(windows)]
+    attach_console();
+    let result = match std::env::args().len() {
+        0 | 1 => launch(),
+        _ => run(),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("errore: {e}");

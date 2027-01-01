@@ -2,6 +2,8 @@
 name = "bw2-viewer"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 bw2-formats = { path = "../bw2-formats" }
@@ -12,6 +14,10 @@ cpal = "0.15"
 glam = "0.29"
 png = "0.17"
 pollster = "0.4"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 symphonia = { version = "0.5.5", default-features = false, features = ["mp2", "ogg", "vorbis"] }
 wgpu = "24"
 winit = "0.30"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

@@ -1,0 +1,62 @@
+# Un'etichetta v* prepara una bozza di versione con .dmg e .exe, da provare prima di pubblicarla.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo +stable build --release --locked -p bw2-viewer --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: pacchetto
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir uscita
+          lipo -create -output bw2-decomp target/{aarch64,x86_64}-apple-darwin/release/bw2-viewer
+          test "$(./bw2-decomp --version)" = "bw2-decomp $version"
+          python3 pacchetti/licenze.py LICENZE-LIBRERIE.txt aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc
+          pacchetti/mac.sh "$version" bw2-decomp "uscita/bw2-decomp-$version-mac.dmg"
+          cp LICENZE-LIBRERIE.txt uscita/
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: uscita, if-no-files-found: error }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Così non serve installare il runtime di Visual C++.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --release --locked -p bw2-viewer --target x86_64-pc-windows-msvc
+      - name: pacchetto
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir uscita
+          cp target/x86_64-pc-windows-msvc/release/bw2-viewer.exe "uscita/bw2-decomp-$version-windows.exe"
+          test "$("./uscita/bw2-decomp-$version-windows.exe" --version | tr -d '\r')" = "bw2-decomp $version"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: uscita, if-no-files-found: error }
+  bozza:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: uscita, merge-multiple: true }
+      - name: bozza
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd uscita
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "bw2-decomp ${GITHUB_REF_NAME#v}" --notes "Bozza" -- *

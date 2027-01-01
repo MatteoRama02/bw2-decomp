@@ -1,0 +1,38 @@
+bw2-decomp, versione beta
+=========================
+
+Motore non ufficiale per Black & White 2 (2005), riscritto in Rust.
+NON contiene il gioco: serve una tua copia installata.
+
+Avvio su Mac
+  1. Trascina bw2-decomp in Applicazioni e aprilo.
+  2. Il programma non è firmato con un certificato Apple, quindi il Mac lo blocca.
+     Apri Impostazioni di Sistema > Privacy e sicurezza e scegli "Apri comunque".
+  3. Indica la cartella del gioco, quella che contiene Data e Scripts.
+     Si può copiare da un PC Windows dove il gioco è installato.
+
+Avvio su Windows
+  1. Apri l'exe. Se compare SmartScreen: Ulteriori informazioni > Esegui comunque.
+  2. Se il gioco non è nella cartella standard, indica dov'è.
+
+LA PARTITA NON SI SALVA: chiudendo il programma si perde. Per cominciare da
+un'altra isola premi Ctrl (o Cmd) con 1, 2, 3, 4, 6, 7, 8 o 9; con 0 vai
+all'isola 11, l'ultima.
+
+Comandi
+  Tasto sinistro   clic, trascina il terreno, tieni premuto per afferrare
+  Tasto destro     gira la visuale
+  Rotellina        avvicina e allontana
+  WASD, Q, E       spostati, scendi, sali
+  F1-F6            menu della barra strumenti
+  L                guinzaglio della creatura
+  Esc due volte    esci
+
+Problemi: https://github.com/MatteoRama02/bw2-decomp/issues
+Se si chiude da solo allega errore.txt, che si trova qui:
+  Mac      ~/Library/Application Support/bw2-decomp
+  Windows  %APPDATA%\bw2-decomp
+Non allegare mai file del gioco.
+
+Licenza GPL-3.0. Progetto indipendente, non affiliato a Lionhead Studios,
+Electronic Arts o Microsoft.

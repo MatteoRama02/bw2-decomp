@@ -39,8 +39,9 @@ footer{padding:2rem clamp(1.5rem,5vw,4.5rem);border-top:1px solid #c9c3b2;font-s
 <header class="split hero">
   <div>
     <h1>Black &amp; White&nbsp;2, un pezzo alla volta, in Rust</h1>
-    <p>bw2-decomp ricostruisce i formati del gioco del 2005 per arrivare a un motore nativo su macOS e Windows. Per ora si giocano solo i primi tutorial, tre missioni della prima isola la fuga dalla seconda e la lezione con la creatura della terza; si possono anche esplorare le isole in 3D, estrarre gli asset e leggere gli script delle mappe.</p>
-    <a class="btn" href="https://github.com/MatteoRama02/bw2-decomp">Apri il codice su GitHub</a>
+    <p>bw2-decomp ricostruisce i formati del gioco del 2005 per arrivare a un motore nativo su macOS e Windows. In beta si gioca la storia isola per isola; si possono anche esplorare le isole in 3D, estrarre gli asset e leggere gli script delle mappe.</p>
+    <a class="btn" href="https://github.com/MatteoRama02/bw2-decomp/releases">Scarica la beta per Mac e Windows</a>
+    <p>Serve una copia installata del gioco. <a href="https://github.com/MatteoRama02/bw2-decomp">Il codice è su GitHub</a>, con licenza GPL-3.0.</p>
   </div>
   <div class="dark">
     <dl>
@@ -105,11 +106,12 @@ footer{padding:2rem clamp(1.5rem,5vw,4.5rem);border-top:1px solid #c9c3b2;font-s
 </section>
 <section class="wide">
   <h2>Provalo con la tua copia</h2>
-  <p>Servono Rust stabile e i file del gioco installato: i terreni sono in <code>Data/landscape/BW2</code>, gli script in <code>Scripts/BW2</code>.</p>
+  <p>Con la beta basta aprire il programma e indicare la cartella del gioco. Non è firmata, quindi al primo avvio va sbloccata: su Mac da Impostazioni di Sistema, Privacy e sicurezza; su Windows da «Ulteriori informazioni». La partita non si salva ancora.</p>
+  <p>Per compilarlo servono Rust stabile e i file del gioco installato: i terreni sono in <code>Data/landscape/BW2</code>, gli script in <code>Scripts/BW2</code>.</p>
 <pre><code>cargo build --release
 ./target/release/bw2-viewer Land1.ter
 ./target/release/bw2-tools disasm Land1.chl Land1.txt</code></pre>
-  <p>Test e lint passano su macOS. Per Windows è verificata la compilazione, non ancora l'esecuzione.</p>
+  <p>Su Windows passano compilazione e test automatici; una partita vera non è ancora stata provata.</p>
 </section>
 </main>
 <footer><p>Progetto indipendente, non affiliato a Lionhead Studios, Electronic Arts o Microsoft. Non contiene file del gioco: serve una copia originale.</p></footer>

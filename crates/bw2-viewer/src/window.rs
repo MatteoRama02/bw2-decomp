@@ -64,13 +64,35 @@ struct App {
     pointer: Option<[f32; 2]>,
     last: Instant,
     error: Option<String>,
+    /// Ultima pressione di Esc: senza salvataggio, per uscire ne servono due.
+    escape: Option<Instant>,
 }
 
-pub fn run(scene: Scene, play: Option<(Island, Show, Option<Audio>)>) -> Result<()> {
+/// Isola chiesta con Ctrl (o Cmd) e una cifra; lo zero è l'11, l'ultima.
+fn island(code: KeyCode) -> Option<u32> {
+    Some(match code {
+        KeyCode::Digit1 => 1,
+        KeyCode::Digit2 => 2,
+        KeyCode::Digit3 => 3,
+        KeyCode::Digit4 => 4,
+        KeyCode::Digit6 => 6,
+        KeyCode::Digit7 => 7,
+        KeyCode::Digit8 => 8,
+        KeyCode::Digit9 => 9,
+        KeyCode::Digit0 => 11,
+        _ => return None,
+    })
+}
+
+pub fn run(
+    events: EventLoop<()>,
+    scene: Scene,
+    play: Option<(Island, Show, Option<Audio>)>,
+) -> Result<()> {
     let (island, show, audio) = play.map_or((None, None, None), |(island, show, audio)| {
         (Some(island), Some(show), audio)
     });
-    println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, Esc per uscire");
+    println!("WASD per muoversi, Q/E su e giù, Maiusc per accelerare, due volte Esc per uscire");
     println!("Trascina il terreno per spostarti, la rotellina avvicina e allontana");
     println!("Trascina con il tasto centrale o destro per girare attorno a un punto");
     println!("Tieni premuto su un albero, una roccia o una persona per afferrare; lascia in movimento per lanciare");
@@ -99,14 +121,15 @@ pub fn run(scene: Scene, play: Option<(Island, Show, Option<Audio>)>) -> Result<
         pointer: None,
         last: Instant::now(),
         error: None,
+        escape: None,
     };
-    EventLoop::new()?.run_app(&mut app)?;
+    events.run_app(&mut app)?;
     app.error.map_or(Ok(()), |e| Err(e.into()))
 }
 
 fn start(event_loop: &ActiveEventLoop, scene: Scene) -> Result<Gpu> {
     let attributes = Window::default_attributes()
-        .with_title("bw2-viewer")
+        .with_title("bw2-decomp")
         .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
     let window = Arc::new(event_loop.create_window(attributes)?);
     let instance = wgpu::Instance::default();
@@ -197,6 +220,18 @@ impl App {
         exchange(&mut self.hand, world, &mut g.renderer);
         g.window.set_cursor_visible(idle || self.pointer.is_none());
         Ok(())
+    }
+
+    /// Se si tiene premuto Ctrl o Cmd.
+    fn command(&self) -> bool {
+        [
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+            KeyCode::SuperLeft,
+            KeyCode::SuperRight,
+        ]
+        .iter()
+        .any(|k| self.keys.contains(k))
     }
 
     /// Se gli script hanno chiesto un'altra isola, ci si va.
@@ -475,7 +510,20 @@ impl ApplicationHandler for App {
                     return;
                 };
                 if code == KeyCode::Escape {
-                    event_loop.exit();
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        let last = self.escape.replace(Instant::now());
+                        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                            event_loop.exit();
+                        }
+                    }
+                } else if let (true, false, Some(n), Some(show)) = (
+                    event.state == ElementState::Pressed && self.command(),
+                    event.repeat,
+                    island(code),
+                    &mut self.show,
+                ) {
+                    show.world().next_map = Some(format!("Land{n}.bwe"));
+                    self.wake();
                 } else if event.state == ElementState::Released {
                     self.keys.remove(&code);
                 } else {

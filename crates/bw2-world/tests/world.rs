@@ -2680,3 +2680,52 @@ fn a_miner_digs_until_the_lode_is_empty() {
     assert_eq!(stored(&mut w, 2, pit) - before, 60.0);
     assert_eq!((w.lodes[0].1, trade(&mut w)), (Some(0.0), 0));
 }
+
+#[test]
+fn what_burns_dies_unless_a_script_forbids_it() {
+    let mut w = world();
+    let men: Vec<Value> = (0..3)
+        .map(|i| person(&mut w, [i as f32 * 20.0, 0.0, 0.0]))
+        .collect();
+    named(&mut w, "SET_SET_ON_FIRE", &[Value::int(0), men[1]]);
+    named(&mut w, "SET_HURT_BY_FIRE", &[Value::int(0), men[2]]);
+    for &m in &men {
+        named(
+            &mut w,
+            "SET_ON_FIRE",
+            &[Value::int(1), m, Value::float(1.0)],
+        );
+    }
+    let lit = |w: &mut World, m| named(w, "IS_ON_FIRE", &[m]).pop().bits != 0;
+    assert!(lit(&mut w, men[0]));
+    assert!(!lit(&mut w, men[1]));
+    assert!(lit(&mut w, men[2]));
+    let health = |w: &mut World, m| named(w, "GET_PROPERTY", &[Value::int(1), m]).pop().as_f32();
+    (0..50).for_each(|_| w.advance(0.1));
+    let half = health(&mut w, men[0]);
+    assert!((0.3..0.7).contains(&half), "{half}");
+    assert!(health(&mut w, men[1]) > 0.99);
+    assert!(health(&mut w, men[2]) > 0.99);
+    // Si spegne quando lo dice uno script.
+    named(
+        &mut w,
+        "SET_ON_FIRE",
+        &[Value::int(0), men[2], Value::float(1.0)],
+    );
+    assert!(!lit(&mut w, men[2]));
+}
+
+#[test]
+fn lava_burns_who_stands_in_it() {
+    let mut w = world();
+    let inside = person(&mut w, [2.0, 0.0, 0.0]);
+    let outside = person(&mut w, [9.0, 0.0, 0.0]);
+    named(
+        &mut w,
+        "SET_LAVA_PUDDLE",
+        &floats(&[0.0, 0.0, 0.0, 10.0, 1.0]),
+    );
+    w.advance(0.1);
+    assert!(named(&mut w, "IS_ON_FIRE", &[inside]).pop().bits != 0);
+    assert!(named(&mut w, "IS_ON_FIRE", &[outside]).pop().bits == 0);
+}

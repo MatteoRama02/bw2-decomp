@@ -1,6 +1,6 @@
 //! Oggetti e personaggi creati dagli script.
 
-use crate::{town::Trade, Creature, Pick, Placed, Vec3};
+use crate::{fire::Blaze, town::Trade, Creature, Pick, Placed, Vec3};
 use bw2_script::vm::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -189,6 +189,10 @@ pub struct Thing {
     pub(crate) called: bool,
     /// Uno script vieta di danneggiarlo.
     pub(crate) safe: bool,
+    /// Uno script vieta che prenda fuoco, o che il fuoco gli faccia male.
+    pub(crate) fireproof: bool,
+    pub(crate) unscathed: bool,
+    pub(crate) blaze: Option<Blaze>,
     /// Colpito abbastanza forte da rovinarsi.
     pub(crate) damaged: bool,
     /// Dall'ultima volta che è stato preso o lanciato.
@@ -243,6 +247,9 @@ impl Thing {
             home: position,
             called: false,
             safe: false,
+            fireproof: false,
+            unscathed: false,
+            blaze: None,
             damaged: false,
             hits: Hits::default(),
             launch: None,

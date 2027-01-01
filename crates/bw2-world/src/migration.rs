@@ -156,6 +156,17 @@ impl World {
         all.find(|m| m.flag == flag).map(|m| m.to)
     }
 
+    /// Città di un giocatore.
+    pub(crate) fn towns_of(&self, side: u32) -> std::collections::BTreeSet<u32> {
+        let known = self.things.values().filter(|t| t.kind == thing::TOWN);
+        let wild = self.fixtures.iter().filter(|f| f.kind == thing::TOWN);
+        known
+            .filter_map(|t| t.town)
+            .chain(wild.filter_map(|f| f.town))
+            .filter(|&n| self.side(Some(n)) == side)
+            .collect()
+    }
+
     pub(crate) fn on_ground(&self, [x, y, z]: Vec3) -> Vec3 {
         [x, self.ground.as_ref().map_or(y, |g| g(x, z)), z]
     }

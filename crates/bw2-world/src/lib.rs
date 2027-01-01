@@ -10,6 +10,7 @@ pub mod battle;
 mod building;
 mod camera;
 mod creature;
+mod fire;
 mod fixture;
 mod hand;
 mod migration;
@@ -118,6 +119,7 @@ pub struct World {
     pub(crate) menu: Option<u32>,
     /// Lavori che gli script hanno vietato, per città.
     pub(crate) shift: Option<town::Shift>,
+    pub(crate) fire: fire::Fire,
     pub(crate) jobs_off: std::collections::BTreeSet<(u32, u32)>,
     pub steering: Steering,
     /// Dimostrazioni della mano, per nome in minuscolo.
@@ -200,6 +202,7 @@ impl World {
             soldiers: Vec::new(),
             menu: None,
             shift: None,
+            fire: Default::default(),
             jobs_off: Default::default(),
             steering: Steering::default(),
             demos: HashMap::new(),
@@ -288,6 +291,7 @@ impl World {
         self.travel(dt);
         self.drill(dt);
         self.besiege(dt);
+        self.burn(dt);
         self.swing();
         self.move_effects();
         self.detach();
@@ -1109,6 +1113,69 @@ impl Host for World {
             "OBJECT_HAS_DAMAGE_CLEAVE" => {
                 let thing = self.things.get(&s.pop().bits);
                 s.push(Value::bool(thing.is_some_and(|t| t.damaged)));
+            }
+            "SET_ON_FIRE" => {
+                // L'ultimo valore è sempre 1 e non si sa che cosa sia.
+                s.pop();
+                let (id, lit) = (s.pop().bits, s.pop().bits != 0);
+                if lit {
+                    self.ignite(id);
+                } else {
+                    self.douse(id);
+                }
+            }
+            "IS_ON_FIRE" => {
+                let thing = self.things.get(&s.pop().bits);
+                s.push(Value::bool(thing.is_some_and(|t| t.blaze.is_some())));
+            }
+            "SET_SET_ON_FIRE" | "SET_HURT_BY_FIRE" => {
+                let (id, can) = (s.pop().bits, s.pop().bits != 0);
+                if let Some(t) = self.things.get_mut(&id) {
+                    if n.name == "SET_SET_ON_FIRE" {
+                        t.fireproof = !can;
+                    } else {
+                        t.unscathed = !can;
+                    }
+                }
+            }
+            "THROW_SPELL_HEADING" => {
+                let (toward, from, spell) = (s.pop_vector(), s.pop_vector(), s.pop().bits);
+                s.pop();
+                // Gli script lanciano così soltanto il fuoco.
+                let ball = (spell == fire::FIRE).then(|| self.fireball(from, toward));
+                if ball.is_none() {
+                    *self.missing.entry(id).or_default() += 1;
+                }
+                s.push(Value {
+                    bits: ball.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "SET_LAVA_PUDDLE" => {
+                // Scotta, ma non si vede ancora.
+                *self.missing.entry(id).or_default() += 1;
+                s.pop();
+                let (size, at) = (number(s), s.pop_vector());
+                self.puddle(at, size);
+            }
+            "IS_MIGRATING" => {
+                let town = self.number(s.pop().bits);
+                let to = town.and_then(|n| self.leaving(n).and(self.destination(n)));
+                let to = to.and_then(|n| self.town(n));
+                s.push(Value {
+                    bits: to.unwrap_or(0),
+                    kind: OBJECT,
+                });
+            }
+            "GET_PLAYER_TOWN_TOTAL" => {
+                let side = number(s) as u32;
+                s.push(Value::float(self.towns_of(side).len() as f32));
+            }
+            "GET_PLAYER_IMPRESSIVENESS" => {
+                // La formula vera non è nota.
+                *self.missing.entry(id).or_default() += 1;
+                let towns = self.towns_of(number(s) as u32).into_iter();
+                s.push(Value::float(towns.map(|n| self.impressiveness(n)).sum()));
             }
             "SET_INDESTRUCTABLE" => {
                 let id = s.pop().bits;

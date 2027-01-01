@@ -7,6 +7,8 @@ use crate::Vec3;
 pub struct Act {
     pub clip: String,
     pub lines: Vec<usize>,
+    /// Durata dell'animazione; è più lunga delle voci, che hanno quindi delle pause.
+    pub seconds: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -738,6 +738,7 @@ fn advisors_enter_point_act_and_leave() {
     let act = |clip: &str| AdvisorAct {
         clip: clip.into(),
         lines: vec![1, 0],
+        seconds: 0.0,
     };
     w.advisors.acts = vec![act("scena_g"), act("scena_e")];
     w.sounds.lines = vec![1.0; 3];
@@ -2728,4 +2729,56 @@ fn lava_burns_who_stands_in_it() {
     w.advance(0.1);
     assert!(named(&mut w, "IS_ON_FIRE", &[inside]).pop().bits != 0);
     assert!(named(&mut w, "IS_ON_FIRE", &[outside]).pop().bits == 0);
+}
+
+#[test]
+fn a_platoon_told_to_face_somewhere_turns_without_marching() {
+    let mut w = world();
+    let p = troop(&mut w, 65, 0.0, 5.0);
+    let before = w.things()[&p.bits].position;
+    let order = [
+        Value::int(38),
+        Value::float(0.0),
+        Value::float(0.0),
+        Value::float(300.0),
+        p,
+    ];
+    named(&mut w, "ADD_POSITION_TO_PLATOON_QUEUE", &order);
+    seconds(&mut w, 30.0);
+    let now = w.things()[&p.bits].position;
+    assert!(
+        (now[0] - before[0]).abs() < 3.0 && (now[2] - before[2]).abs() < 3.0,
+        "{before:?} {now:?}"
+    );
+    assert!(is(&mut w, "IS_PLATOON_IDLE", &[p]), "l'ordine è eseguito");
+}
+
+#[test]
+fn a_platoon_sent_to_attack_a_town_drops_its_orders_and_takes_it() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    let ours = troop(&mut w, 60, 0.0, 20.0);
+    named(&mut w, "FLOCK_ATTACH", &[ours, mine, Value::int(0)]);
+    let far = [1.0, 0.0, 900.0].map(Value::float);
+    let go = [Value::int(1), far[0], far[1], far[2], ours];
+    named(&mut w, "ADD_POSITION_TO_PLATOON_QUEUE", &go);
+    for _ in 0..3 {
+        // Gli script lo ripetono: non deve ripartire da capo né riempire la coda.
+        let attack = [ours, other, Value::float(0.8), Value::int(1)];
+        named(&mut w, "OBJECT_ATTACK_OBJECT", &attack);
+        seconds(&mut w, 1.0);
+    }
+    let ask = "GET_SIZE_OF_PLATOON_ACTION_QUEUE";
+    assert_eq!(named(&mut w, ask, &[ours]).pop().as_f32(), 1.0);
+    seconds(&mut w, 400.0);
+    assert_eq!((owner(&mut w, other), status(&mut w, other)), (0.0, 5));
+}
+
+#[test]
+fn enemy_towns_surrender_when_the_land_is_won() {
+    let (mut w, mine, other) = neighbours();
+    w.owners.insert(7, 1);
+    named(&mut w, "CAPTURE_ALL_ENEMY_TOWNS", &[mine]);
+    assert_eq!(owner(&mut w, other), 0.0);
+    assert_ne!(status(&mut w, other), 5, "non risulta presa con la forza");
 }

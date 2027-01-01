@@ -51,7 +51,8 @@ const TAKING: f32 = 30.0;
 /// Giocatori: chi gioca, il nemico e nessuno.
 pub(crate) const PLAYER: u32 = 0;
 pub(crate) const NEUTRAL: u32 = 7;
-/// Azioni dei plotoni per gli script: andare in un posto e conquistare una città.
+/// Azioni dei plotoni per gli script: voltarsi verso un punto e conquistare una città.
+pub(crate) const FACE: u32 = 38;
 const TAKE: u32 = 21;
 const ATTACK: [u32; 2] = [14, 28];
 /// Ordini in coda al massimo. Uno script dell'isola 4 guarda la coda del plotone sbagliato e
@@ -61,6 +62,8 @@ const QUEUE: usize = 100;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Order {
     Go(Vec3),
+    /// Voltarsi verso un punto senza muoversi.
+    Face(Vec3),
     /// Una città: il suo numero, il posto e l'oggetto indicato dagli script.
     Take(u32, Vec3, Option<u32>),
     /// Un plotone nemico, e dov'era quando ci si è messi in marcia.
@@ -72,7 +75,11 @@ pub(crate) enum Order {
 impl Order {
     fn place(&self) -> Vec3 {
         match self {
-            Order::Go(at) | Order::Take(_, at, _) | Order::Fight(_, at) | Order::Join(_, at) => *at,
+            Order::Go(at)
+            | Order::Face(at)
+            | Order::Take(_, at, _)
+            | Order::Fight(_, at)
+            | Order::Join(_, at) => *at,
         }
     }
 }
@@ -602,6 +609,26 @@ impl World {
         let goal = order.place();
         let armed = |id: &&u32| !p.unarmed.contains(id);
         let men: Vec<u32> = p.men.iter().filter(armed).copied().collect();
+        if let Order::Face(at) = order {
+            // Si rischierano sul posto: nessuno cammina verso quel punto.
+            if p.marching.as_ref() != Some(&order) {
+                let here = self.position(p.id);
+                let far = flat(here, at);
+                if far > 1.0 {
+                    p.ahead = [(at[0] - here[0]) / far, (at[2] - here[2]) / far];
+                }
+                for (i, &id) in men.iter().enumerate() {
+                    let to = rank(here, p.ahead, i, p.men.len());
+                    self.send(id, self.on_ground(to));
+                }
+                p.legs.clear();
+                p.marching = Some(order);
+            } else if men.iter().all(|id| self.things[id].walk.is_none()) {
+                p.orders.pop_front();
+                p.marching = None;
+            }
+            return None;
+        }
         if p.marching.as_ref() != Some(&order) {
             let here = self.position(p.id);
             // Finché si reclutano uomini si aspetta davanti all'Armeria.
@@ -622,7 +649,7 @@ impl World {
             }
             // Una città si assedia da davanti, non da dentro il suo Centro.
             let short = match order {
-                Order::Go(_) | Order::Fight(..) | Order::Join(..) => 0.0,
+                Order::Go(_) | Order::Face(_) | Order::Fight(..) | Order::Join(..) => 0.0,
                 Order::Take(..) => BEFORE,
             };
             let ahead = p.ahead;
@@ -662,7 +689,7 @@ impl World {
                 p.marching = None;
                 None
             }
-            Order::Go(_) | Order::Fight(..) | Order::Join(..) => None,
+            Order::Go(_) | Order::Face(_) | Order::Fight(..) | Order::Join(..) => None,
             Order::Take(town, ..) => {
                 if self.side(Some(town)) == self.flock_side(p) {
                     p.orders.pop_front();
@@ -730,6 +757,38 @@ impl World {
         self.army.captured.insert(town, (self.clock, before));
         if let Some(flag) = self.leaving(town) {
             self.turn_away(flag);
+        }
+    }
+
+    /// A isola vinta le città nemiche rimaste si arrendono, senza contare come prese con la forza.
+    pub(crate) fn surrender(&mut self, side: u32) {
+        let all = self.owners.iter().filter(|(_, &o)| o == ENEMY && o != side);
+        let all: Vec<u32> = all.map(|(&n, _)| n).collect();
+        for town in all {
+            let men = self.army.platoons.iter();
+            let men = men.filter(|p| p.town == Some(town)).map(|p| p.id);
+            let men: Vec<u32> = men.collect();
+            men.into_iter().for_each(|id| self.disband(id));
+            self.army.taking.remove(&town);
+            self.owners.insert(town, side);
+        }
+    }
+
+    /// Attacca subito una città o un plotone, lasciando perdere il resto. Gli script lo ripetono
+    /// di continuo: chi lo sta già facendo prosegue.
+    pub(crate) fn assault(&mut self, id: u32, target: u32) {
+        let town = self.things.get(&target);
+        let town = town.is_some_and(|t| t.kind == thing::TOWN);
+        let order = self.order_for(if town { TAKE } else { ATTACK[0] }, target);
+        let same = |o: &Order| match (o, &order) {
+            (Order::Take(a, ..), Some(Order::Take(b, ..)))
+            | (Order::Fight(a, _), Some(Order::Fight(b, _))) => a == b,
+            _ => false,
+        };
+        let front = self.platoon(id).and_then(|p| p.orders.front());
+        if order.is_some() && !front.is_some_and(same) {
+            self.enqueue(id, None);
+            self.enqueue(id, order);
         }
     }
 

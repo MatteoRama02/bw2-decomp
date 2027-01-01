@@ -36,9 +36,9 @@ const GESTURES: [&str; 8] = [
 ];
 
 /// Nome dell'animazione di un consigliere. Nei file i nomi lunghi sono tagliati.
-fn clip(who: usize, name: &str) -> String {
+pub fn clip(who: usize, name: &str) -> String {
     let mut full = format!("a_advisor_n_{}_{name}", LETTERS[who]);
-    full.truncate(59);
+    full.truncate(60);
     full
 }
 
@@ -62,6 +62,7 @@ pub fn acts(list: &str, find: impl Fn(&str) -> Option<usize>) -> Vec<AdvisorAct>
         AdvisorAct {
             clip: name.to_owned(),
             lines,
+            seconds: 0.0,
         }
     };
     names.map(act).collect()

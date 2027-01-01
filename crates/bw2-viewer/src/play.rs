@@ -99,6 +99,7 @@ impl Show {
         }
         if !library.lines.is_empty() {
             world.sounds.lines = library.line_seconds();
+            world.sounds.names = library.lines.iter().map(|l| l.name.clone()).collect();
         }
         let speaker = |l: &Line| match l.speaker.as_str() {
             "GOOD_ADVISOR" => 1,
@@ -113,6 +114,12 @@ impl Show {
             .map(|(i, l)| (l.name.as_str(), i))
             .collect();
         world.advisors.acts = stage::acts(&scene.acts, |name| names.get(name).copied());
+        for act in &mut world.advisors.acts {
+            // Di ogni scena c'è l'animazione di uno dei due consiglieri, o di entrambi.
+            let known = |who| world.clips.get(&stage::clip(who, &act.clip));
+            let found = (0..2).find_map(known);
+            act.seconds = found.map_or(0.0, |c| c.seconds);
+        }
         world.moves = stage::moves(&scene.moves);
         for (name, frames) in &scene.demos {
             let take = |f: &bw2_formats::demo::Frame| Take {

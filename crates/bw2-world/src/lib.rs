@@ -1237,7 +1237,8 @@ impl Host for World {
                 let act = s.pop().bits as usize;
                 let (y, x) = (number(s), number(s));
                 let lines = self.advisors.play(s.pop().bits, act, [x, y], self.clock);
-                lines.into_iter().for_each(|l| self.sounds.say(l));
+                let seconds = self.advisors.acts.get(act).map_or(0.0, |a| a.seconds);
+                self.sounds.recite(&lines, seconds);
             }
             "SPIRIT_SPEAKS" => {
                 let line = s.pop().bits as usize;
@@ -1689,10 +1690,25 @@ impl Host for World {
                 self.aim(id, 0, None);
             }
             "ADD_POSITION_TO_PLATOON_QUEUE" => {
-                // Il primo valore è l'azione: con una posizione è sempre andarci.
+                // Il primo valore è l'azione: con una posizione è andarci, o voltarsi da quella parte.
                 let (id, at) = (s.pop().bits, s.pop_vector());
-                s.pop();
-                self.enqueue(id, Some(army::Order::Go(at)));
+                let order = match s.pop().bits {
+                    army::FACE => army::Order::Face(at),
+                    _ => army::Order::Go(at),
+                };
+                self.enqueue(id, Some(order));
+            }
+            "OBJECT_ATTACK_OBJECT" => {
+                // Gli ultimi due valori sono la forza, da 0 a 1, e un sì o no: non si sa che
+                // cosa cambino.
+                let (_, _) = (s.pop(), s.pop());
+                let (target, id) = (s.pop().bits, s.pop().bits);
+                self.assault(id, target);
+            }
+            "CAPTURE_ALL_ENEMY_TOWNS" => {
+                let town = self.number(s.pop().bits);
+                let side = self.side(town);
+                self.surrender(side);
             }
             "ADD_OBJECT_TO_PLATOON_QUEUE" => {
                 let (id, target, action) = (s.pop().bits, s.pop().bits, s.pop().bits);

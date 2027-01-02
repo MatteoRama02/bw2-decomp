@@ -719,17 +719,36 @@ fn play(events: EventLoop<()>, island: Island, script: Option<&str>) -> Result<(
     window::run(events, scene, Some((island, show, audio)))
 }
 
-/// Il doppio clic: la partita dal principio, con gli errori in una finestra.
-fn launch() -> Result<()> {
+/// Il doppio clic, o `--game`: la partita dal principio, con gli errori in una finestra.
+fn launch(folder: Option<&str>) -> ExitCode {
     launcher::keep_crashes().unwrap_or_else(|e| eprintln!("{e}"));
     // Su macOS il ciclo degli eventi va creato prima di qualsiasi finestra.
-    let events = EventLoop::new()?;
-    let Some(game) = launcher::game() else {
-        return Ok(());
+    let events = match EventLoop::new() {
+        Ok(events) => events,
+        Err(e) => {
+            eprintln!("errore: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let game = match folder.map(launcher::named) {
+        Some(Ok(game)) => game,
+        Some(Err(e)) => {
+            launcher::complain(&e.to_string());
+            return ExitCode::from(launcher::NOT_FOUND);
+        }
+        None => match launcher::game() {
+            Some(game) => game,
+            None => return ExitCode::SUCCESS,
+        },
     };
     let [terrain, program] = launcher::first(&game);
-    play(events, Island::new(&terrain, &program), None)
-        .inspect_err(|e| launcher::complain(&e.to_string()))
+    match play(events, Island::new(&terrain, &program), None) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            launcher::complain(&e.to_string());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Dal terminale di Windows i messaggi tornano al terminale.
@@ -822,6 +841,7 @@ fn run() -> Result<()> {
         }
         _ => Err("uso:
   bw2-viewer                comincia la partita
+  bw2-viewer --game CARTELLA_DEL_GIOCO
   bw2-viewer FILE.ter
   bw2-viewer FILE.ter --play FILE.chl SCRIPT [SECONDI USCITA.png|USCITA.wav]
   bw2-viewer FILE.ter --play FILE.chl SCRIPT --moves 'ISTANTE:X,Z>X,Z ...' SECONDI USCITA.png
@@ -836,11 +856,13 @@ fn run() -> Result<()> {
 fn main() -> ExitCode {
     #[cfg(windows)]
     attach_console();
-    let result = match std::env::args().len() {
-        0 | 1 => launch(),
-        _ => run(),
-    };
-    match result {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => return launch(None),
+        ["--game", folder] => return launch(Some(folder)),
+        _ => {}
+    }
+    match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("errore: {e}");

@@ -16,8 +16,21 @@ const NEEDED: [&str; 4] = [
     "Scripts/BW2/Land1.chl",
 ];
 
-/// Cartella del gioco, scritta da noi la volta precedente.
+/// Codice d'uscita quando nella cartella indicata il gioco non c'è (vedi `recomplauncher.json`).
+pub const NOT_FOUND: u8 = 20;
+
+/// La cartella che RecompLauncher riserva ai dati del programma.
+fn given() -> Option<PathBuf> {
+    env::var_os("RECOMPLAUNCHER_DATA")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Dove il programma scrive: la cartella del gioco scelta e il resoconto dei guasti.
 fn settings() -> Option<PathBuf> {
+    if let Some(data) = given() {
+        return Some(data);
+    }
     let base = if cfg!(windows) {
         PathBuf::from(env::var_os("APPDATA")?)
     } else {
@@ -54,6 +67,12 @@ fn usual() -> Vec<PathBuf> {
         }
     }
     all
+}
+
+/// La cartella indicata con `--game`.
+pub fn named(folder: &str) -> Result<PathBuf> {
+    let found = nearby(Path::new(folder));
+    found.ok_or_else(|| format!("in questa cartella non trovo Black & White 2: {folder}").into())
 }
 
 /// Trova la cartella del gioco. `None` se chi gioca rinuncia.
@@ -108,18 +127,28 @@ fn dialog(level: MessageLevel, text: &str) -> MessageDialog {
 }
 
 pub fn complain(error: &str) {
+    eprintln!("errore: {error}");
+    // RecompLauncher mostra da sé perché il programma si è chiuso.
+    if env::var_os("RECOMPLAUNCHER").is_some() {
+        return;
+    }
     dialog(MessageLevel::Error, &format!("Errore: {error}")).show();
 }
 
 /// Senza terminale un guasto non lascerebbe tracce: lo si scrive in `errore.txt`.
 pub fn keep_crashes() -> Result<()> {
     let folder = settings().ok_or("cartella delle impostazioni assente")?;
-    fs::create_dir_all(&folder)?;
+    // RecompLauncher allega alle segnalazioni il `.log` più recente di `logs`.
+    let file = match given() {
+        Some(data) => data.join("logs/errore.log"),
+        None => folder.join("errore.txt"),
+    };
+    fs::create_dir_all(file.parent().unwrap_or(&folder))?;
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let version = env!("CARGO_PKG_VERSION");
         let text = format!("bw2-decomp {version}, {}\n{info}\n", env::consts::OS);
-        let _ = fs::write(folder.join("errore.txt"), text);
+        let _ = fs::write(&file, text);
         before(info);
     }));
     Ok(())
@@ -140,8 +169,10 @@ mod tests {
         assert_eq!(nearby(&game), Some(game.clone()));
         assert_eq!(nearby(&game.join("Data")), Some(game.clone()));
         assert_eq!(nearby(&root), Some(game.clone()));
+        assert_eq!(named(&game.to_string_lossy()).unwrap(), game);
         fs::remove_file(game.join(NEEDED[3])).unwrap();
         assert_eq!(nearby(&game), None);
+        assert!(named(&game.to_string_lossy()).is_err());
         assert_eq!(lacking(&game), Some(NEEDED[3]));
         fs::remove_dir_all(&root).unwrap();
     }

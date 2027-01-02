@@ -1,7 +1,8 @@
 #!/bin/bash
-# Crea il .dmg. Uso: pacchetti/mac.sh VERSIONE ESEGUIBILE USCITA.dmg
+# Crea il .dmg e lo .zip per i launcher.
+# Uso: pacchetti/mac.sh VERSIONE ESEGUIBILE USCITA.dmg USCITA.zip
 set -euo pipefail
-version=$1 binary=$2 output=$3
+version=$1 binary=$2 output=$3 archive=$4
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 app="$work/dmg/bw2-decomp.app/Contents"
@@ -30,6 +31,11 @@ codesign --force --sign - "$work/dmg/bw2-decomp.app"
 codesign --verify --strict "$work/dmg/bw2-decomp.app"
 cp "$here/LEGGIMI.txt" "$here/../LICENSE" "$work/dmg/"
 if [ -f "$here/../LICENZE-LIBRERIE.txt" ]; then cp "$here/../LICENZE-LIBRERIE.txt" "$work/dmg/"; fi
+# RecompLauncher legge recomplauncher.json accanto all'app, in cima allo .zip.
+mkdir "$work/zip"
+cp -R "$work/dmg/." "$work/zip/"
+cp "$here/../recomplauncher.json" "$work/zip/"
+ditto -c -k --norsrc --noextattr "$work/zip" "$archive"
 ln -s /Applications "$work/dmg/Applications"
 hdiutil create -quiet -fs HFS+ -format UDZO -volname "bw2-decomp $version" -srcfolder "$work/dmg" -ov "$output"
 rm -rf "$work"

@@ -12,7 +12,7 @@ Avvio su Mac
      Si può copiare da un PC Windows dove il gioco è installato.
 
 Avvio su Windows
-  1. Apri l'exe. Se compare SmartScreen: Ulteriori informazioni > Esegui comunque.
+  1. Estrai lo zip e apri bw2-decomp.exe. Se compare SmartScreen: Ulteriori informazioni > Esegui comunque.
   2. Se il gioco non è nella cartella standard, indica dov'è.
 
 LA PARTITA NON SI SALVA: chiudendo il programma si perde. Per cominciare da

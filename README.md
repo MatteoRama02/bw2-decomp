@@ -1,17 +1,21 @@
 # bw2-decomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Analisi e reimplementazione in Rust, non ufficiale, dei formati di **Black & White 2** (Lionhead Studios, 2005).
 
 L'obiettivo è un motore nuovo e nativo per macOS e Windows, che usi i dati di una copia del gioco posseduta dall'utente. Il progetto è in **beta**: la storia si gioca isola per isola, ma mancano molte parti del gioco e la partita non si salva.
 
 ## Scarica la beta
 
-[Versioni da scaricare](https://github.com/MatteoRama02/bw2-decomp/releases): `.dmg` per Mac (Apple Silicon e Intel) e `.exe` per Windows a 64 bit. Serve una copia installata del gioco: al primo avvio il programma chiede la cartella che contiene `Data` e `Scripts`.
+[Versioni da scaricare](https://github.com/MatteoRama02/bw2-decomp/releases): `.dmg` per Mac (Apple Silicon e Intel) e, per Windows a 64 bit, uno `.zip` con `bw2-decomp.exe` (nella beta 1 l'`.exe` è da solo). Serve una copia installata del gioco: al primo avvio il programma chiede la cartella che contiene `Data` e `Scripts`.
 
 I programmi non sono firmati con un certificato a pagamento, quindi al primo avvio vanno sbloccati:
 
 - **Mac**: Impostazioni di Sistema → Privacy e sicurezza → «Apri comunque».
 - **Windows**: nella finestra di SmartScreen, «Ulteriori informazioni» → «Esegui comunque».
+
+Dopo la beta 1 ogni versione contiene anche `recomplauncher.json`, con cui [RecompLauncher](https://recomplauncher.com) e i launcher compatibili chiedono la cartella del gioco e avviano la partita. Chi usa altri strumenti può passarla con `--game CARTELLA`.
 
 Per cominciare da un'altra isola premi Ctrl (o Cmd) con 1, 2, 3, 4, 6, 7, 8 o 9; con 0 vai all'isola 11, l'ultima. Se il programma si chiude da solo, [apri una segnalazione](https://github.com/MatteoRama02/bw2-decomp/issues) e allega `errore.txt`, che sta in `~/Library/Application Support/bw2-decomp` su Mac e in `%APPDATA%\bw2-decomp` su Windows. Non allegare file del gioco.
 

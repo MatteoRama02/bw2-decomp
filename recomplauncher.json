@@ -1,0 +1,30 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "bw2-decomp",
+  "repo": "MatteoRama02/bw2-decomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your installed Black & White 2 folder",
+      "help": "The folder that contains Data and Scripts. You can copy it from a Windows PC where the game is installed.",
+      "role": "game",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "Scripts/BW2/Land1.chl" }
+    }
+  ],
+  "start": {
+    "program": ["bw2-decomp.exe", "bw2-decomp.app"],
+    "args": ["--game", "{input:game}"],
+    "opens": "game"
+  },
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "exit_codes": {
+    "20": "It couldn't find Black & White 2 in the folder you picked. Pick the folder that contains Data and Scripts."
+  },
+  "system": {
+    "macos": { "version": "11" }
+  }
+}
